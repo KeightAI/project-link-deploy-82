@@ -1,5 +1,5 @@
 
-FROM node:20
+FROM node:22
 
 # Install system deps
 RUN apt-get update && apt-get install -y git curl unzip && rm -rf /var/lib/apt/lists/*
@@ -15,10 +15,13 @@ WORKDIR /usr/src/app
 COPY package*.json ./
 COPY tsconfig*.json ./
 
-RUN npm ci
+RUN npm install
 
 # Copy the rest of the app
 COPY . .
+
+# Compile TypeScript
+RUN npm run build
 
 # Create workspace directory for deployments and setup non-root user
 RUN groupadd -r nodejs && useradd -r -g nodejs -m -d /home/worker worker \
@@ -31,8 +34,10 @@ ENV NODE_ENV=production
 ENV npm_config_cache=/tmp/npm-cache
 ENV PATH="/usr/src/app/node_modules/.bin:/home/worker/.bun/bin:$PATH"
 
-# Switch to worker user
+# Pre-install SST platform binaries so deployments don't download them at runtime
+RUN mkdir -p /home/worker/.config/sst && chown -R worker:nodejs /home/worker/.config
 USER worker
+RUN npx sst install || true
 
 # Expose port for healthchecks (if needed)
 EXPOSE 8080

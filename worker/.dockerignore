@@ -10,6 +10,4 @@ coverage
 .vscode
 .idea
 *.log
-src/
-tsconfig.json
 .env.example

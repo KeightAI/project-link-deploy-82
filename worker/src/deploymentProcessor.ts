@@ -1,5 +1,5 @@
 import { SupabaseClient } from '@supabase/supabase-js';
-import { spawn } from 'child_process';
+import { spawn, ChildProcess } from 'child_process';
 import { promises as fs } from 'fs';
 import path from 'path';
 import simpleGit from 'simple-git';
@@ -18,6 +18,11 @@ export class DeploymentProcessor {
   private supabase: SupabaseClient;
   private workspaceDir = '/tmp/deployments';
   private signalHandlers: Map<string, () => void> = new Map();
+  // The currently running `sst deploy` child process, if any. Tracked so that
+  // if the worker itself gets asked to stop (SIGTERM/SIGINT, or our own
+  // timeout), we can nudge SST to cancel and release its state lock instead
+  // of yanking the process out from under it and leaving a stale lock behind.
+  private activeSSTProcess: ChildProcess | null = null;
 
   constructor(supabase: SupabaseClient) {
     this.supabase = supabase;
@@ -93,6 +98,23 @@ export class DeploymentProcessor {
       const signalHandler = async (signal: string) => {
         console.log(`Received ${signal}, marking deployment ${deploymentId} as failed`);
         try {
+          // Give a running SST deploy a chance to cancel gracefully and
+          // release its state lock before we tear anything down. Fly.io
+          // gives the container a short grace window after SIGTERM before
+          // force-killing it, so this only waits as long as that allows.
+          if (this.activeSSTProcess && !this.activeSSTProcess.killed) {
+            await this.addLog(deploymentId, `⚠️ Worker received ${signal} — asking SST to cancel gracefully...`);
+            const child = this.activeSSTProcess;
+            child.kill('SIGINT');
+            await new Promise<void>((resolve) => {
+              const timeout = setTimeout(resolve, 8000);
+              child.once('exit', () => {
+                clearTimeout(timeout);
+                resolve();
+              });
+            });
+          }
+
           await this.updateDeploymentStatus(deploymentId, 'failed');
           await this.addLog(deploymentId, `Deployment failed: Process killed by ${signal} ❌`);
           await this.cleanup(deploymentId);
@@ -696,42 +718,56 @@ export class DeploymentProcessor {
 
       setTimeout(() => {
         installProcess.kill('SIGKILL');
-        reject(new Error('SST platform installation timeout after 5 minutes'));
-      }, 5 * 60 * 1000);
+        reject(new Error('SST platform installation timeout after 15 minutes'));
+      }, 15 * 60 * 1000);
     });
   }
 
-  private async runSSTDeploy(deploymentId: string, stage: string): Promise<void> {
+  private async runSSTDeploy(deploymentId: string, stage: string, isRetry: boolean = false): Promise<void> {
     const projectDir = path.join(this.workspaceDir, deploymentId);
-    
-    await this.addLog(deploymentId, '🚀 Starting SST deployment...');
+
+    await this.addLog(deploymentId, isRetry ? '🔁 Retrying SST deployment after clearing stale lock...' : '🚀 Starting SST deployment...');
     await this.addLog(deploymentId, `🎯 Stage: ${stage}`);
     await this.addLog(deploymentId, `📂 Working directory: ${projectDir}`);
 
-    return new Promise((resolve, reject) => {
-      const deploymentEnv = { 
-        ...process.env,
-        NODE_ENV: 'production',
-        PATH: `${projectDir}/node_modules/.bin:${process.env.PATH}:/usr/src/app/node_modules/.bin:/home/worker/.bun/bin`,
-        SST_DEBUG: '1',
-        BUN_INSTALL: '/home/worker/.bun',
-        BUN_CONFIG_NO_CLEAR_TERMINAL: 'true',
-        BUN_CONFIG_SILENT: 'false',
-        BUN_CONFIG_NO_PROGRESS: 'false',
-        NODE_OPTIONS: '--dns-result-order=ipv4first',
-        NODE_MAX_OLD_SPACE_SIZE: '2048',
-        PULUMI_DEBUG_GRPC: '1',
-        PULUMI_SKIP_UPDATE_CHECK: 'true'
-      };
+    const deploymentEnv = {
+      ...process.env,
+      NODE_ENV: 'production',
+      PATH: `${projectDir}/node_modules/.bin:${process.env.PATH}:/usr/src/app/node_modules/.bin:/home/worker/.bun/bin`,
+      SST_DEBUG: '1',
+      BUN_INSTALL: '/home/worker/.bun',
+      BUN_CONFIG_NO_CLEAR_TERMINAL: 'true',
+      BUN_CONFIG_SILENT: 'false',
+      BUN_CONFIG_NO_PROGRESS: 'false',
+      NODE_OPTIONS: '--dns-result-order=ipv4first',
+      NODE_MAX_OLD_SPACE_SIZE: '2048',
+      PULUMI_DEBUG_GRPC: '1',
+      PULUMI_SKIP_UPDATE_CHECK: 'true'
+    };
 
+    let lockDetected = false;
+    const checkForLock = (text: string) => {
+      if (/concurrent update detected/i.test(text) || /run `sst unlock`/i.test(text)) {
+        lockDetected = true;
+      }
+    };
+
+    return new Promise((resolve, reject) => {
       const sstProcess = spawn('npx', ['sst', 'deploy', '--stage', stage, '--verbose'], {
         cwd: projectDir,
         stdio: 'pipe',
         env: deploymentEnv
       });
 
+      this.activeSSTProcess = sstProcess;
+      // Once we've decided the outcome ourselves (timeout), ignore whatever
+      // the 'close' handler tries to do afterwards - it may still fire once
+      // the process actually exits, and shouldn't trigger a retry/resolve.
+      let timedOut = false;
+
       sstProcess.stdout?.on('data', (data) => {
         const output = data.toString();
+        checkForLock(output);
         if (output.trim()) {
           output.split('\n').forEach((line: string) => {
             if (line.trim()) {
@@ -743,15 +779,16 @@ export class DeploymentProcessor {
 
       sstProcess.stderr?.on('data', (data) => {
         const output = data.toString();
+        checkForLock(output);
         if (output.trim()) {
           const harmlessPatterns = [
             /^npm WARN/,
             /^npm warn/,
             /ExperimentalWarning.*--experimental-loader/
           ];
-          
+
           const isHarmless = harmlessPatterns.some(pattern => pattern.test(output));
-          
+
           if (!isHarmless) {
             output.split('\n').forEach((line: string) => {
               if (line.trim()) {
@@ -763,31 +800,102 @@ export class DeploymentProcessor {
       });
 
       sstProcess.on('close', async (code) => {
+        if (this.activeSSTProcess === sstProcess) this.activeSSTProcess = null;
+        if (timedOut) return; // already settled and reported by the timeout path
+
         await this.addLog(deploymentId, `[SST] Process exited with code: ${code}`);
-        
+
         if (code === 0) {
           await this.addLog(deploymentId, '✅ SST deployment completed successfully!');
           resolve();
-        } else {
-          const error = `SST deployment failed with exit code ${code}`;
-          await this.addLog(deploymentId, `❌ ${error}`);
-          
-          await this.captureSSTLogs(deploymentId);
-          await this.capturePulumiEventLogs(deploymentId);
-          
-          reject(new Error(error));
+          return;
         }
+
+        if (lockDetected && !isRetry) {
+          await this.addLog(deploymentId, '🔓 Stale deployment lock detected from a previous run — clearing it and retrying once...');
+          try {
+            await this.runSSTUnlock(deploymentId, stage, projectDir, deploymentEnv);
+            await this.runSSTDeploy(deploymentId, stage, true);
+            resolve();
+          } catch (retryError: any) {
+            reject(retryError);
+          }
+          return;
+        }
+
+        const error = `SST deployment failed with exit code ${code}`;
+        await this.addLog(deploymentId, `❌ ${error}`);
+
+        await this.captureSSTLogs(deploymentId);
+        await this.capturePulumiEventLogs(deploymentId);
+
+        reject(new Error(error));
       });
 
       sstProcess.on('error', async (error) => {
+        if (this.activeSSTProcess === sstProcess) this.activeSSTProcess = null;
+        if (timedOut) return;
         await this.addLog(deploymentId, `❌ SST process error: ${error.message}`);
         reject(error);
       });
 
       setTimeout(() => {
-        sstProcess.kill('SIGKILL');
+        timedOut = true;
+        this.addLog(deploymentId, '⏱️ Deployment exceeded 40 minutes — asking SST to cancel gracefully so it can release its lock...');
+
+        // SIGINT triggers pulumi/SST's own cancellation path, which releases
+        // the state lock before exiting. Only force-kill (and risk a stale
+        // lock) if it doesn't wind down on its own in a reasonable window.
+        sstProcess.kill('SIGINT');
+        const forceKill = setTimeout(() => {
+          sstProcess.kill('SIGKILL');
+        }, 30 * 1000);
+        sstProcess.once('exit', () => {
+          clearTimeout(forceKill);
+          if (this.activeSSTProcess === sstProcess) this.activeSSTProcess = null;
+        });
+
         reject(new Error('Deployment timeout after 40 minutes'));
       }, 40 * 60 * 1000);
+    });
+  }
+
+  private async runSSTUnlock(deploymentId: string, stage: string, projectDir: string, env: NodeJS.ProcessEnv): Promise<void> {
+    await this.addLog(deploymentId, `🔓 Running: npx sst unlock --stage ${stage}`);
+
+    return new Promise((resolve) => {
+      const unlockProcess = spawn('npx', ['sst', 'unlock', '--stage', stage], {
+        cwd: projectDir,
+        stdio: 'pipe',
+        env
+      });
+
+      unlockProcess.stdout?.on('data', (data) => {
+        const output = data.toString().trim();
+        if (output) this.addLog(deploymentId, `[SST UNLOCK] ${output}`);
+      });
+
+      unlockProcess.stderr?.on('data', (data) => {
+        const output = data.toString().trim();
+        if (output) this.addLog(deploymentId, `[SST UNLOCK] ${output}`);
+      });
+
+      // Resolve regardless of outcome - if the lock is somehow still held,
+      // the retried deploy will surface that as its own failure.
+      unlockProcess.on('close', (code) => {
+        this.addLog(deploymentId, `[SST UNLOCK] exited with code: ${code}`);
+        resolve();
+      });
+
+      unlockProcess.on('error', (error) => {
+        this.addLog(deploymentId, `[SST UNLOCK] error: ${error.message}`);
+        resolve();
+      });
+
+      setTimeout(() => {
+        unlockProcess.kill('SIGKILL');
+        resolve();
+      }, 2 * 60 * 1000);
     });
   }
 
