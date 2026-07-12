@@ -24,6 +24,10 @@ serve(async (req) => {
       repoName,
       repoUrl,
       repoAnalysis,
+      // Set when this call is a retry after a failed self-check (see
+      // validate-infrastructure / the worker's 'validate' job type) — lets
+      // the model see its own mistake and fix it instead of starting over.
+      previousAttempt,
       // Backward compatibility
       prompt
     } = requestBody;
@@ -31,13 +35,13 @@ serve(async (req) => {
     // Use new format or fall back to old format
     const currentMessage = userMessage || prompt;
 
-    console.log('Checking for OpenAI API key...');
-    const OPENAI_API_KEY = Deno.env.get('OPENAI_API_KEY');
-    if (!OPENAI_API_KEY) {
-      console.error('OpenAI API key not found in environment');
-      throw new Error('OpenAI API key not found');
+    console.log('Checking for Z.ai API key...');
+    const ZAI_API_KEY = Deno.env.get('ZAI_API_KEY');
+    if (!ZAI_API_KEY) {
+      console.error('Z.ai API key not found in environment');
+      throw new Error('Z.ai API key not found');
     }
-    console.log('OpenAI API key found');
+    console.log('Z.ai API key found');
 
     // Build repo context with detailed analysis
     let repoContext = `- Repository: ${repoName} (${repoUrl})`;
@@ -115,14 +119,28 @@ serve(async (req) => {
       messages.push({ role: 'user', content: userText });
     }
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
+    // Self-correction turn: show the model its own failed config and the
+    // exact validation error, and ask it to fix it rather than regenerate
+    // from scratch.
+    if (previousAttempt?.sstConfig && previousAttempt?.validationError) {
+      messages.push({
+        role: 'assistant',
+        content: JSON.stringify({ sstConfig: previousAttempt.sstConfig }),
+      });
+      messages.push({
+        role: 'user',
+        content: `That configuration failed type-checking with the following error. Fix the mistake and return the corrected JSON response in the same required format — do not change anything unrelated to the error.\n\nERROR:\n${previousAttempt.validationError.slice(0, 4000)}`,
+      });
+    }
+
+    const response = await fetch('https://api.z.ai/api/paas/v4/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${OPENAI_API_KEY}`,
+        'Authorization': `Bearer ${ZAI_API_KEY}`,
       },
       body: JSON.stringify({
-        model: 'gpt-4o-mini',
+        model: 'glm-5.1',
         max_tokens: 4096,
         temperature: 0.1,
         response_format: { type: 'json_object' },

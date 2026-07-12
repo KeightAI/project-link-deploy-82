@@ -12,6 +12,12 @@ interface Deployment {
   status: string;
   user_id: string | null;
   created_at: string;
+  // 'deploy' (default) runs the full pipeline through `sst deploy`. 'validate'
+  // stops after a `tsc --noEmit` check — no AWS credentials are touched.
+  job_type: string | null;
+  // Draft config to type-check for a 'validate' job. Not yet pushed to the
+  // repo, so the worker writes it into the freshly-cloned workspace itself.
+  generated_sst_config: string | null;
 }
 
 export class DeploymentProcessor {
@@ -38,45 +44,52 @@ export class DeploymentProcessor {
   }
 
   async processDeployment(deployment: Deployment): Promise<void> {
-    const { id, repo_url, branch, stage } = deployment;
-    
+    const { id, repo_url, branch, stage, job_type, generated_sst_config } = deployment;
+
     // Set up signal handlers with proper error handling
     await this.setupSignalHandlers(id);
-    
+
+    if (job_type === 'validate') {
+      await this.processValidation(id, repo_url, branch, generated_sst_config);
+      await this.cleanupSignalHandlers();
+      await this.cleanup(id);
+      return;
+    }
+
     try {
       // Update status to processing
       await this.updateDeploymentStatus(id, 'cloning');
-      
+
       // Step 1: Clone repository
       await this.cloneRepository(id, repo_url, branch || 'main');
-      
+
       // Step 2: Run pre-deployment checks
       await this.preDeploymentChecks(id);
-      
+
       // Step 3: Project setup complete
-      
+
       // Step 4: Install dependencies with permission fixes
       await this.updateDeploymentStatus(id, 'installing');
       await this.installDependenciesWithPermissionFix(id);
-      
+
       // Step 4: Install SST platform
       await this.updateDeploymentStatus(id, 'preparing');
       await this.installSSTPlat(id);
-      
+
       // Step 5: Run SST deployment
       await this.updateDeploymentStatus(id, 'deploying');
       await this.runSSTDeploy(id, stage || 'production');
-      
+
       // Step 6: Extract deployed URL and complete
       await this.extractAndUpdateDeployedUrl(id);
       await this.updateDeploymentStatus(id, 'completed');
       await this.addLog(id, 'Deployment completed successfully! ✅');
-      
+
     } catch (error: any) {
       console.error(`Deployment ${id} failed:`, error);
       await this.updateDeploymentStatus(id, 'failed');
       await this.addLog(id, `Deployment failed: ${error.message} ❌`);
-      
+
       // Try to capture SST logs and Pulumi event logs on failure
       await this.captureSSTLogs(id);
       await this.capturePulumiEventLogs(id);
@@ -87,6 +100,75 @@ export class DeploymentProcessor {
       // Cleanup workspace
       await this.cleanup(id);
     }
+  }
+
+  // Cheap, AWS-free check: clone, install, drop in the AI's draft config, run
+  // `tsc --noEmit`, and report pass/fail. No `sst deploy`, no cloud credentials
+  // touched — this only catches syntax/construct-usage mistakes, not anything
+  // that only surfaces at real deploy time (permissions, account state, etc).
+  private async processValidation(
+    deploymentId: string,
+    repoUrl: string,
+    branch: string | null,
+    generatedSstConfig: string | null,
+  ): Promise<void> {
+    try {
+      if (!generatedSstConfig) {
+        throw new Error('No generated_sst_config provided for validation job');
+      }
+
+      await this.updateDeploymentStatus(deploymentId, 'cloning');
+      await this.cloneRepository(deploymentId, repoUrl, branch || 'main');
+
+      const projectDir = path.join(this.workspaceDir, deploymentId);
+      await this.addLog(deploymentId, '📝 Writing draft sst.config.ts for validation...');
+      await fs.writeFile(path.join(projectDir, 'sst.config.ts'), generatedSstConfig, 'utf-8');
+
+      await this.updateDeploymentStatus(deploymentId, 'installing');
+      await this.installDependenciesWithPermissionFix(deploymentId);
+
+      // Needed so `.sst/platform/config.d.ts` exists — sst.config.ts's ambient
+      // types don't resolve without it, even though no AWS calls happen here.
+      await this.updateDeploymentStatus(deploymentId, 'preparing');
+      await this.installSSTPlat(deploymentId);
+
+      await this.updateDeploymentStatus(deploymentId, 'validating');
+      const { passed, output } = await this.runTypeCheck(deploymentId, projectDir);
+
+      if (passed) {
+        await this.updateDeploymentStatus(deploymentId, 'completed');
+        await this.addLog(deploymentId, '✅ Config type-checked successfully');
+      } else {
+        await this.supabase
+          .from('deployments')
+          .update({ validation_error: output })
+          .eq('id', deploymentId);
+        await this.updateDeploymentStatus(deploymentId, 'failed');
+        await this.addLog(deploymentId, '❌ Config failed type-check');
+      }
+    } catch (error: any) {
+      console.error(`Validation ${deploymentId} failed:`, error);
+      await this.supabase
+        .from('deployments')
+        .update({ validation_error: error.message })
+        .eq('id', deploymentId);
+      await this.updateDeploymentStatus(deploymentId, 'failed');
+      await this.addLog(deploymentId, `Validation failed: ${error.message} ❌`);
+    }
+  }
+
+  private async runTypeCheck(deploymentId: string, projectDir: string): Promise<{ passed: boolean; output: string }> {
+    await this.addLog(deploymentId, '🔎 Running tsc --noEmit on sst.config.ts...');
+    const result = await this.runCommand(
+      deploymentId,
+      'npx',
+      ['tsc', '--noEmit', 'sst.config.ts'],
+      projectDir,
+    );
+    if (!result.success) {
+      await this.addLog(deploymentId, `[tsc] ${result.output.slice(0, 2000)}`);
+    }
+    return { passed: result.success, output: result.output };
   }
 
   private async setupSignalHandlers(deploymentId: string): Promise<void> {

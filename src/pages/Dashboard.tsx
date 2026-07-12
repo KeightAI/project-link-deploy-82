@@ -82,6 +82,7 @@ const Dashboard = () => {
         .from('deployments')
         .select('repo_url, status, created_at')
         .in('repo_url', repoUrls)
+        .eq('job_type', 'deploy') // exclude config-validation jobs from the deploy status shown here
         .order('created_at', { ascending: false });
 
       if (error) throw error;
