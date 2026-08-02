@@ -1,6 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { getSystemPrompt } from './prompts.ts';
+import { buildKnowledgeContext, deriveTagsFromRepoAnalysis } from './knowledge.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -93,9 +94,16 @@ serve(async (req) => {
     // Determine if this is first message or a follow-up
     const isFirstMessage = apiMessages.length <= 1;
 
+    // Best-effort: pull relevant lessons from the shared knowledge library.
+    // Never blocks or breaks generation — buildKnowledgeContext fails open
+    // and returns '' on any error (missing table, RLS issue, DB hiccup).
+    const knowledgeTags = deriveTagsFromRepoAnalysis(repoAnalysis);
+    const knowledgeContext = await buildKnowledgeContext(knowledgeTags);
+
     // Get the system prompt from the prompts module
     const systemPrompt = getSystemPrompt({
       repoContext,
+      knowledgeContext,
       isFirstMessage
     });
 

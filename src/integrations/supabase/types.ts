@@ -1,3 +1,4 @@
+Initialising login role...
 export type Json =
   | string
   | number
@@ -12,44 +13,81 @@ export type Database = {
   __InternalSupabase: {
     PostgrestVersion: "12.2.3 (519615d)"
   }
+  graphql_public: {
+    Tables: {
+      [_ in never]: never
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      graphql: {
+        Args: {
+          extensions?: Json
+          operationName?: string
+          query?: string
+          variables?: Json
+        }
+        Returns: Json
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
+  }
   public: {
     Tables: {
       deployments: {
         Row: {
+          attempt_number: number
           branch: string | null
           created_at: string | null
           deployed_url: string | null
+          generated_sst_config: string | null
           id: string
+          job_type: string
           logs: string | null
           repo_url: string
           stage: string | null
           status: string | null
           updated_at: string | null
           user_id: string | null
+          validation_error: string | null
         }
         Insert: {
+          attempt_number?: number
           branch?: string | null
           created_at?: string | null
           deployed_url?: string | null
+          generated_sst_config?: string | null
           id?: string
+          job_type?: string
           logs?: string | null
           repo_url: string
           stage?: string | null
           status?: string | null
           updated_at?: string | null
           user_id?: string | null
+          validation_error?: string | null
         }
         Update: {
+          attempt_number?: number
           branch?: string | null
           created_at?: string | null
           deployed_url?: string | null
+          generated_sst_config?: string | null
           id?: string
+          job_type?: string
           logs?: string | null
           repo_url?: string
           stage?: string | null
           status?: string | null
           updated_at?: string | null
           user_id?: string | null
+          validation_error?: string | null
         }
         Relationships: []
       }
@@ -300,7 +338,12 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
+  graphql_public: {
+    Enums: {},
+  },
   public: {
     Enums: {},
   },
 } as const
+A new version of Supabase CLI is available: v2.109.1 (currently installed v2.67.1)
+We recommend updating regularly for new features and bug fixes: https://supabase.com/docs/guides/cli/getting-started#updating-the-supabase-cli

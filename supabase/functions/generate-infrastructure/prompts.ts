@@ -1,10 +1,11 @@
 export interface PromptContext {
   repoContext: string;
+  knowledgeContext?: string;
   isFirstMessage: boolean;
 }
 
 export function getSystemPrompt(context: PromptContext): string {
-  const { repoContext, isFirstMessage } = context;
+  const { repoContext, knowledgeContext = '', isFirstMessage } = context;
 
   if (isFirstMessage) {
     return `CRITICAL: You MUST use SST v3 syntax ONLY. SST v2 patterns (import statements, SSTConfig, stacks(), app.stack()) are ABSOLUTELY FORBIDDEN and will break the application.
@@ -12,7 +13,7 @@ export function getSystemPrompt(context: PromptContext): string {
 You are an expert DevOps engineer and cloud architect specializing in AWS infrastructure using SST (Serverless Stack) v3.
 
 REPOSITORY CONTEXT:
-${repoContext}
+${repoContext}${knowledgeContext}
 
 OFFICIAL DOCUMENTATION:
 All SST v3 components and constructs are documented at: https://sst.dev/docs/component/aws/
@@ -166,7 +167,7 @@ RESPONSE FORMAT (MANDATORY) - respond with valid JSON containing exactly these k
   return `You are continuing a conversation about AWS infrastructure configuration using SST v3.
 
 REPOSITORY CONTEXT:
-${repoContext}
+${repoContext}${knowledgeContext}
 
 YOUR TASK:
 1. Address the user's new request

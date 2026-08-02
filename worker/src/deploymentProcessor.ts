@@ -3,6 +3,7 @@ import { spawn, ChildProcess } from 'child_process';
 import { promises as fs } from 'fs';
 import path from 'path';
 import simpleGit from 'simple-git';
+import { analyzeDeploymentForKnowledge } from './knowledgeLibrarian';
 
 interface Deployment {
   id: string;
@@ -50,11 +51,14 @@ export class DeploymentProcessor {
     await this.setupSignalHandlers(id);
 
     if (job_type === 'validate') {
-      await this.processValidation(id, repo_url, branch, generated_sst_config);
+      const outcome = await this.processValidation(id, repo_url, branch, generated_sst_config);
+      await this.triggerKnowledgeAnalysis(id, job_type, outcome, generated_sst_config);
       await this.cleanupSignalHandlers();
       await this.cleanup(id);
       return;
     }
+
+    let deployOutcome: 'completed' | 'failed' = 'failed';
 
     try {
       // Update status to processing
@@ -84,6 +88,7 @@ export class DeploymentProcessor {
       await this.extractAndUpdateDeployedUrl(id);
       await this.updateDeploymentStatus(id, 'completed');
       await this.addLog(id, 'Deployment completed successfully! ✅');
+      deployOutcome = 'completed';
 
     } catch (error: any) {
       console.error(`Deployment ${id} failed:`, error);
@@ -93,12 +98,62 @@ export class DeploymentProcessor {
       // Try to capture SST logs and Pulumi event logs on failure
       await this.captureSSTLogs(id);
       await this.capturePulumiEventLogs(id);
+      deployOutcome = 'failed';
     } finally {
+      // Read whatever config text is on disk before the workspace gets
+      // removed below, then hand off to the (fire-and-forget) knowledge
+      // analysis — never awaited into this critical path.
+      await this.triggerKnowledgeAnalysis(id, job_type, deployOutcome, null);
+
       // Cleanup signal handlers
       await this.cleanupSignalHandlers();
-      
+
       // Cleanup workspace
       await this.cleanup(id);
+    }
+  }
+
+  // Prepares and fires (without awaiting) a knowledge-library analysis of
+  // this deployment's outcome. The prep work here (reading the config off
+  // disk, fetching logs) is awaited since it's fast and must happen before
+  // `cleanup()` deletes the workspace — the actual LLM analysis is not.
+  private async triggerKnowledgeAnalysis(
+    deploymentId: string,
+    jobType: string | null,
+    outcome: 'completed' | 'failed',
+    knownConfigText: string | null,
+  ): Promise<void> {
+    try {
+      let configText = knownConfigText;
+      if (!configText) {
+        try {
+          configText = await fs.readFile(
+            path.join(this.workspaceDir, deploymentId, 'sst.config.ts'),
+            'utf-8',
+          );
+        } catch {
+          // No config on disk (e.g. failed before it was written) — fine,
+          // the librarian just won't have tags to work with.
+        }
+      }
+
+      const { data } = await this.supabase
+        .from('deployments')
+        .select('logs')
+        .eq('id', deploymentId)
+        .single();
+
+      analyzeDeploymentForKnowledge(
+        this.supabase,
+        { id: deploymentId, job_type: jobType },
+        configText,
+        data?.logs ?? null,
+        outcome,
+      ).catch((error) => {
+        console.error('[knowledge-librarian] fire-and-forget call failed:', error);
+      });
+    } catch (error) {
+      console.error('Failed to prepare knowledge analysis:', error);
     }
   }
 
@@ -111,7 +166,7 @@ export class DeploymentProcessor {
     repoUrl: string,
     branch: string | null,
     generatedSstConfig: string | null,
-  ): Promise<void> {
+  ): Promise<'completed' | 'failed'> {
     try {
       if (!generatedSstConfig) {
         throw new Error('No generated_sst_config provided for validation job');
@@ -138,6 +193,7 @@ export class DeploymentProcessor {
       if (passed) {
         await this.updateDeploymentStatus(deploymentId, 'completed');
         await this.addLog(deploymentId, '✅ Config type-checked successfully');
+        return 'completed';
       } else {
         await this.supabase
           .from('deployments')
@@ -145,6 +201,7 @@ export class DeploymentProcessor {
           .eq('id', deploymentId);
         await this.updateDeploymentStatus(deploymentId, 'failed');
         await this.addLog(deploymentId, '❌ Config failed type-check');
+        return 'failed';
       }
     } catch (error: any) {
       console.error(`Validation ${deploymentId} failed:`, error);
@@ -154,6 +211,7 @@ export class DeploymentProcessor {
         .eq('id', deploymentId);
       await this.updateDeploymentStatus(deploymentId, 'failed');
       await this.addLog(deploymentId, `Validation failed: ${error.message} ❌`);
+      return 'failed';
     }
   }
 

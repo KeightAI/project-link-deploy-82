@@ -40,6 +40,20 @@ interface ChatInterfaceProps {
   onCodeGenerated: (hasCode: boolean) => void;
 }
 
+// Self-correction loop: generate → validate (tsc --noEmit, no AWS) → on
+// failure, regenerate with the error fed back to the model. Bounded so a
+// stubbornly-wrong config can't loop forever or run up token cost.
+const MAX_VALIDATION_ATTEMPTS = 3;
+const VALIDATION_POLL_INTERVAL_MS = 3000;
+const VALIDATION_TIMEOUT_MS = 90000;
+
+type ValidationOutcome =
+  | { status: 'passed' }
+  | { status: 'failed'; error: string }
+  // Validation couldn't be run or didn't finish in time — fail open rather
+  // than block the user on infrastructure that isn't fully rolled out yet.
+  | { status: 'skipped' };
+
 const ChatInterface = ({
   selectedRepo,
   initialConversation,
@@ -140,6 +154,53 @@ const ChatInterface = ({
     }
   }, [conversation.messages]);
 
+  const pollValidation = async (validationId: string): Promise<ValidationOutcome> => {
+    const start = Date.now();
+    while (Date.now() - start < VALIDATION_TIMEOUT_MS) {
+      const { data, error } = await supabase
+        .from('deployments')
+        .select('status, validation_error')
+        .eq('id', validationId)
+        .single();
+
+      if (error) {
+        console.error('Validation poll error, skipping validation:', error);
+        return { status: 'skipped' };
+      }
+      if (data.status === 'completed') return { status: 'passed' };
+      if (data.status === 'failed') {
+        return { status: 'failed', error: data.validation_error || 'Unknown validation error' };
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, VALIDATION_POLL_INTERVAL_MS));
+    }
+    // Timed out — don't block the user on a slow/stuck validation job
+    return { status: 'skipped' };
+  };
+
+  const validateConfig = async (sstConfig: string, attemptNumber: number): Promise<ValidationOutcome> => {
+    try {
+      const { data, error } = await supabase.functions.invoke('validate-infrastructure', {
+        body: {
+          repoUrl: selectedRepo.github_repo_url || '',
+          branch: selectedRepo.branch_name || 'main',
+          sstConfig,
+          attemptNumber,
+        },
+      });
+
+      if (error || !data?.validationId) {
+        console.error('Could not queue validation, skipping:', error);
+        return { status: 'skipped' };
+      }
+
+      return await pollValidation(data.validationId);
+    } catch (err) {
+      console.error('Validation request failed, skipping:', err);
+      return { status: 'skipped' };
+    }
+  };
+
   const handleSendMessage = async (content: string, selectedServices: string[]) => {
     // Add user message
     const userMessage = createUserMessage(content, selectedServices);
@@ -153,23 +214,63 @@ const ChatInterface = ({
     setIsGenerating(true);
 
     try {
-      // Call edge function
-      const { data, error } = await supabase.functions.invoke('generate-infrastructure', {
-        body: {
-          conversationHistory: updatedMessages.map((msg) => ({
-            role: msg.role,
-            content: msg.content,
-          })),
-          userMessage: content,
-          selectedServices,
-          repoName: selectedRepo.name,
-          repoUrl: selectedRepo.github_repo_url || '',
-          repoAnalysis: conversation.repoAnalysis,
-        },
-      });
+      const apiMessages = updatedMessages.map((msg) => ({
+        role: msg.role,
+        content: msg.content,
+      }));
 
-      if (error) {
-        throw new Error(error.message || 'Failed to generate infrastructure');
+      let workingMessages = updatedMessages;
+      let data: any;
+      let previousAttempt: { sstConfig: string; validationError: string } | undefined;
+
+      for (let attempt = 1; attempt <= MAX_VALIDATION_ATTEMPTS; attempt++) {
+        // Call edge function
+        const { data: genData, error: genError } = await supabase.functions.invoke('generate-infrastructure', {
+          body: {
+            conversationHistory: apiMessages,
+            userMessage: content,
+            selectedServices,
+            repoName: selectedRepo.name,
+            repoUrl: selectedRepo.github_repo_url || '',
+            repoAnalysis: conversation.repoAnalysis,
+            previousAttempt,
+          },
+        });
+
+        if (genError) {
+          throw new Error(genError.message || 'Failed to generate infrastructure');
+        }
+        data = genData;
+
+        if (attempt === 1) {
+          workingMessages = [...workingMessages, createSystemMessage('🔎 Testing the generated configuration...')];
+          setConversation((prev) => ({ ...prev, messages: workingMessages }));
+        }
+
+        const result = await validateConfig(data.sstConfig, attempt);
+
+        if (result.status !== 'failed') {
+          // 'passed' or 'skipped' — either way, we're done retrying
+          break;
+        }
+
+        if (attempt === MAX_VALIDATION_ATTEMPTS) {
+          workingMessages = [
+            ...workingMessages,
+            createSystemMessage(
+              `⚠️ Couldn't get this configuration to pass self-validation after ${MAX_VALIDATION_ATTEMPTS} attempts. Showing the last attempt — please review before deploying.\n\nLast error:\n${result.error.slice(0, 500)}`
+            ),
+          ];
+          setConversation((prev) => ({ ...prev, messages: workingMessages }));
+          break;
+        }
+
+        workingMessages = [
+          ...workingMessages,
+          createSystemMessage(`⚠️ Found an issue, asking the AI to fix it (attempt ${attempt + 1}/${MAX_VALIDATION_ATTEMPTS})...`),
+        ];
+        setConversation((prev) => ({ ...prev, messages: workingMessages }));
+        previousAttempt = { sstConfig: data.sstConfig, validationError: result.error };
       }
 
       // Create assistant message with artifacts
@@ -184,7 +285,7 @@ const ChatInterface = ({
       );
 
       // Update conversation
-      const finalMessages = [...updatedMessages, assistantMessage];
+      const finalMessages = [...workingMessages, assistantMessage];
       const updatedConversation: ConversationState = {
         ...conversation,
         messages: finalMessages,
