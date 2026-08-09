@@ -879,8 +879,17 @@ export class DeploymentProcessor {
       BUN_CONFIG_NO_CLEAR_TERMINAL: 'true',
       BUN_CONFIG_SILENT: 'false',
       BUN_CONFIG_NO_PROGRESS: 'false',
-      NODE_OPTIONS: '--dns-result-order=ipv4first',
-      NODE_MAX_OLD_SPACE_SIZE: '2048',
+      // `NODE_MAX_OLD_SPACE_SIZE` (previously set here as a bare env var) is
+      // not a real Node.js setting — Node silently ignores it, leaving V8's
+      // heap uncapped. On this container's 2GB total memory, that let the
+      // process grow until the kernel OOM-killed it outright (SIGKILL, no
+      // catchable error). The actual mechanism is `--max-old-space-size` via
+      // NODE_OPTIONS. Capped well below the container's full 2GB (not at
+      // 2048) since the main worker process, this deploy process, and the
+      // Next.js build it spawns as a child all draw from the same limit —
+      // the goal is a clean, catchable heap-OOM error instead of a silent
+      // kernel kill, not to claim every byte of the container for one heap.
+      NODE_OPTIONS: '--dns-result-order=ipv4first --max-old-space-size=1024',
       PULUMI_DEBUG_GRPC: '1',
       PULUMI_SKIP_UPDATE_CHECK: 'true'
     };
