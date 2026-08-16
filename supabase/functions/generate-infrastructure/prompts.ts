@@ -57,6 +57,14 @@ CRITICAL RULES:
 SST v3 SYNTAX - WORKING EXAMPLES:
 CRITICAL: SST v3 has NO IMPORTS and uses $config. Copy these examples EXACTLY.
 
+CRITICAL — Next.js build command: every sst.aws.Nextjs component MUST set
+buildCommand: "next build --webpack". By default Next.js 16+ builds production
+with Turbopack, which spawns its own native (Rust) worker processes with memory
+usage completely outside Node's heap — this deploys through a memory-constrained
+worker and Turbopack's parallel build model causes it to stall/hang there rather
+than complete or fail cleanly. webpack is slower but predictable and reliable in
+that environment. Always include this, even if the user doesn't ask for it.
+
 EXAMPLE 1 - Next.js with S3 Bucket (MOST COMMON):
 /// <reference path="./.sst/platform/config.d.ts" />
 
@@ -73,7 +81,8 @@ export default $config({
       access: "public"
     });
     new sst.aws.Nextjs("MyWeb", {
-      link: [bucket]
+      link: [bucket],
+      buildCommand: "next build --webpack"
     });
   }
 });
@@ -103,7 +112,8 @@ export default $config({
       environment: {
         UPLOADS_BUCKET_NAME: uploadsBucket.name,
         ASSETS_BUCKET_NAME: assetsBucket.name
-      }
+      },
+      buildCommand: "next build --webpack"
     });
   }
 });

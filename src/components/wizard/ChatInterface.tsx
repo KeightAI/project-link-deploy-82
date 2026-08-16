@@ -75,6 +75,20 @@ const buildSuggestedPrompt = (analysis: any): string => {
   return `Set up AWS infrastructure for ${framework}${suffix}.`;
 };
 
+// Version to write into package.json for a missing dependency the AI flags.
+// `sst` is pinned to v3 specifically — every system prompt, seeded
+// knowledge-library example, and generation instruction in this product
+// targets SST v3 syntax only. Every deploy is a fresh clone + fresh
+// `npm install` with no lockfile persisted back to the repo, so an
+// unpinned "*" would resolve to npm's `latest` tag at deploy time —
+// currently SST v4. Per SST's own migration docs, `sst deploy` gets
+// blocked pending a manual state migration (`sst refresh`) whenever the
+// AWS provider version changes between deploys of the same stack — a
+// manual step this worker's automated pipeline never performs. Everything
+// else (AWS SDK packages etc.) has no such version-locked deploy risk, so
+// those stay unpinned.
+const pinnedVersionFor = (packageName: string): string => (packageName === 'sst' ? '^3.0.0' : '*');
+
 const ChatInterface = ({
   selectedRepo,
   initialConversation,
@@ -244,7 +258,12 @@ const ChatInterface = ({
         content: msg.content,
       }));
 
-      let workingMessages = updatedMessages;
+      let workingMessages = [
+        ...updatedMessages,
+        createSystemMessage('🤖 Generating your infrastructure configuration...'),
+      ];
+      setConversation((prev) => ({ ...prev, messages: workingMessages }));
+
       let data: any;
       let previousAttempt: { sstConfig: string; validationError: string } | undefined;
 
@@ -379,10 +398,10 @@ const ChatInterface = ({
         pkg.devDependencies = pkg.devDependencies || {};
         let pkgChanged = false;
         requiredPackages?.dependencies?.forEach((dep) => {
-          if (!pkg.dependencies[dep]) { pkg.dependencies[dep] = '*'; pkgChanged = true; }
+          if (!pkg.dependencies[dep]) { pkg.dependencies[dep] = pinnedVersionFor(dep); pkgChanged = true; }
         });
         requiredPackages?.devDependencies?.forEach((dep) => {
-          if (!pkg.devDependencies[dep]) { pkg.devDependencies[dep] = '*'; pkgChanged = true; }
+          if (!pkg.devDependencies[dep]) { pkg.devDependencies[dep] = pinnedVersionFor(dep); pkgChanged = true; }
         });
         if (pkgChanged) {
           await writeFile(repoProvider, identifier, JSON.stringify(pkg, null, 2), token, branch, 'package.json');
