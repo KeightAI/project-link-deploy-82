@@ -54,6 +54,27 @@ type ValidationOutcome =
   // than block the user on infrastructure that isn't fully rolled out yet.
   | { status: 'skipped' };
 
+// Builds a suggested (not auto-sent) starting prompt from detected repo
+// signals — pre-fills the input so there's less blank-page friction, but
+// the user still confirms/edits/sends it themselves. Repo analysis alone
+// is often thin signal (a repo not yet using AWS gives almost nothing to
+// go on), so auto-generating a real config from it without user intent
+// tends to default to a generic guess on every session — not worth the
+// extra LLM + validation cost that comes with a real generation call.
+const buildSuggestedPrompt = (analysis: any): string => {
+  if (!analysis) return '';
+  const framework = analysis.framework ? `this ${analysis.framework} app` : 'this repository';
+  const details: string[] = [];
+  if (Array.isArray(analysis.awsSdkUsage) && analysis.awsSdkUsage.length > 0) {
+    details.push(`using ${analysis.awsSdkUsage.slice(0, 3).join(', ')}`);
+  }
+  if (Array.isArray(analysis.dbLibraries) && analysis.dbLibraries.length > 0) {
+    details.push(`with a database (${analysis.dbLibraries.slice(0, 2).join(', ')})`);
+  }
+  const suffix = details.length > 0 ? ` ${details.join(' and ')}` : '';
+  return `Set up AWS infrastructure for ${framework}${suffix}.`;
+};
+
 const ChatInterface = ({
   selectedRepo,
   initialConversation,
@@ -73,6 +94,9 @@ const ChatInterface = ({
   const { session } = useAuth();
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const hasAnalyzed = useRef(!!(initialConversation?.repoAnalysis));
+  const [suggestedPrompt, setSuggestedPrompt] = useState(
+    buildSuggestedPrompt(initialConversation?.repoAnalysis)
+  );
 
   // Initialize with welcome message
   useEffect(() => {
@@ -126,6 +150,7 @@ const ChatInterface = ({
             ...prev,
             repoAnalysis: data,
           }));
+          setSuggestedPrompt(buildSuggestedPrompt(data));
 
           if (data.framework || data.buildTool) {
             toast({
@@ -460,7 +485,7 @@ const ChatInterface = ({
           </ScrollArea>
 
           {/* Input */}
-          <ChatInput onSend={handleSendMessage} disabled={isGenerating} />
+          <ChatInput onSend={handleSendMessage} disabled={isGenerating} suggestedValue={suggestedPrompt} />
         </div>
       </ResizablePanel>
 
