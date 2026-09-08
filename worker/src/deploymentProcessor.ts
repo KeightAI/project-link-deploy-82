@@ -540,9 +540,22 @@ export class DeploymentProcessor {
 
   private async runInstallCommand(deploymentId: string, packageManager: string, installCommand: string[], projectDir: string): Promise<void> {
     return new Promise((resolve, reject) => {
+      // The Fly app itself sets NODE_ENV=production globally (worker/fly.toml
+      // [env]). Spreading process.env as-is would carry that through, and
+      // npm treats NODE_ENV=production as a signal to skip devDependencies
+      // entirely — breaking runTypeCheck's `npx tsc` (typescript is a
+      // devDependency in virtually every TS repo). Without it actually
+      // installed, npx silently falls back to fetching an unrelated npm
+      // package literally named "tsc" instead of the real compiler, so
+      // every type-check spuriously fails. Destructuring NODE_ENV out
+      // before the spread omits it for this install call specifically. The
+      // real `sst deploy` step sets its own NODE_ENV: 'production' later
+      // (deploymentEnv in runSSTDeploy) for the actual production build —
+      // that's the correct place for it, not this initial dependency
+      // install that a type-check also depends on.
+      const { NODE_ENV: _unusedNodeEnv, ...envWithoutNodeEnv } = process.env;
       const installEnv = {
-        ...process.env,
-        NODE_ENV: 'production',
+        ...envWithoutNodeEnv,
         PATH: `${process.env.PATH}:/usr/src/app/node_modules/.bin:/home/worker/.bun/bin`,
         BUN_INSTALL: '/home/worker/.bun',
         BUN_CONFIG_NO_CLEAR_TERMINAL: 'true'
