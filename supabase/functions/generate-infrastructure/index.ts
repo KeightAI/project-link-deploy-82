@@ -156,7 +156,13 @@ serve(async (req) => {
       },
       body: JSON.stringify({
         model: 'glm-5.1',
-        max_tokens: 4096,
+        // Was 4096 — too tight for a JSON response containing a full
+        // sst.config.ts, a markdown implementation guide, and dependency
+        // lists together; a more complex app's config could truncate,
+        // returning finish_reason: "length" with empty content (observed
+        // directly: "Error: No content in AI response. finish_reason:
+        // length" on a real generation request).
+        max_tokens: 8192,
         temperature: 0.1,
         response_format: { type: 'json_object' },
         messages: [
