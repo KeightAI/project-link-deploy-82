@@ -1,0 +1,11 @@
+{
+  "id": "plan",
+  "title": "План",
+  "mode": "plan",
+  "about": "План проекта «project-link-deploy-82»: узлы, гейты, спринты.",
+  "doc": "README.md",
+  "doc_title": "О проекте",
+  "blocking_gates": [
+    "now"
+  ]
+}
