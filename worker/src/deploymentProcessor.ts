@@ -1204,7 +1204,7 @@ export class DeploymentProcessor {
       // Get the current logs to extract the deployed URL
       const { data: deployment } = await this.supabase
         .from('deployments')
-        .select('logs, repo_url')
+        .select('logs, repo_url, user_id')
         .eq('id', deploymentId)
         .single();
 
@@ -1240,8 +1240,20 @@ export class DeploymentProcessor {
       
       if (deployedUrl) {
         await this.addLog(deploymentId, `🔗 Extracted deployed URL: ${deployedUrl}`);
-        
-        // Update the projects table with the deployed URL and set is_deployed to true
+
+        // Record the URL on this deployment row itself, so every deployment
+        // keeps its own URL and the frontend can show the latest one.
+        const { error: deploymentUrlError } = await this.supabase
+          .from('deployments')
+          .update({ deployed_url: deployedUrl })
+          .eq('id', deploymentId);
+        if (deploymentUrlError) {
+          await this.addLog(deploymentId, `❌ Failed to save deployed URL on deployment: ${deploymentUrlError.message}`);
+        }
+
+        // Update the projects table with the deployed URL and set is_deployed to true.
+        // Scoped to the deploying user: several users can register the same
+        // repo URL, and one user's deploy must not overwrite another's project.
         const { error: projectError, data: projectData } = await this.supabase
           .from('projects')
           .update({ 
@@ -1250,6 +1262,7 @@ export class DeploymentProcessor {
             updated_at: new Date().toISOString()
           })
           .eq('github_repo_url', deployment.repo_url)
+          .eq('user_id', deployment.user_id)
           .select();
 
         if (projectError) {

@@ -20,6 +20,8 @@ class DeploymentWorker {
   private processor: DeploymentProcessor;
   private isRunning = false;
   private pollInterval = 10000; // 10 seconds
+  private pruneInterval = 60 * 60 * 1000; // 1 hour
+  private lastPruneAt = 0;
 
   constructor() {
     this.processor = new DeploymentProcessor(supabase);
@@ -87,8 +89,29 @@ class DeploymentWorker {
         console.error('Error in polling loop:', error);
       }
 
+      await this.pruneOldDeploymentsIfDue();
+
       // Wait before next poll
       await new Promise(resolve => setTimeout(resolve, this.pollInterval));
+    }
+  }
+
+  // Retention rules live in the prune_deployments() SQL function
+  // (supabase/migrations/20261206000000_deployments_retention.sql). Runs
+  // between jobs, never during one, and fails open: until that migration
+  // is applied the RPC just errors and nothing is deleted.
+  private async pruneOldDeploymentsIfDue() {
+    if (Date.now() - this.lastPruneAt < this.pruneInterval) return;
+    this.lastPruneAt = Date.now();
+    try {
+      const { data, error } = await supabase.rpc('prune_deployments');
+      if (error) {
+        console.error('Deployment pruning failed:', error.message);
+      } else if (data) {
+        console.log(`🧹 Pruned ${data} old deployment row(s)`);
+      }
+    } catch (error) {
+      console.error('Deployment pruning failed:', error);
     }
   }
 

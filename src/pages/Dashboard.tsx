@@ -25,12 +25,18 @@ interface Deployment {
   id: string;
   repo_url: string;
   status: string;
+  deployed_url: string | null;
   created_at: string;
 }
+
+const IN_PROGRESS_STATUSES = ['pending', 'cloning', 'installing', 'preparing', 'deploying'];
+const DEPLOYMENT_POLL_INTERVAL_MS = 10000;
 
 const Dashboard = () => {
   const [projects, setProjects] = useState<Project[]>([]);
   const [deployments, setDeployments] = useState<{ [key: string]: string }>({});
+  // repo_url -> URL from the most recent completed deployment that reported one
+  const [latestDeployedUrls, setLatestDeployedUrls] = useState<{ [key: string]: string }>({});
   const [loading, setLoading] = useState(true);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
@@ -80,26 +86,47 @@ const Dashboard = () => {
 
       const { data: deploymentsData, error } = await supabase
         .from('deployments')
-        .select('repo_url, status, created_at')
+        .select('repo_url, status, deployed_url, created_at')
         .in('repo_url', repoUrls)
         .eq('job_type', 'deploy') // exclude config-validation jobs from the deploy status shown here
         .order('created_at', { ascending: false });
 
       if (error) throw error;
 
-      // Create a map of repo_url to latest deployment status
+      // Rows are newest first, so the first one seen per repo is the latest.
       const statusMap: { [key: string]: string } = {};
+      // Only the latest *completed* deployment decides the URL: if it has none
+      // recorded, fall back to the project's own deployed_url rather than to
+      // an older deployment, whose URL may be out of date.
+      const urlMap: { [key: string]: string } = {};
+      const seenCompleted = new Set<string>();
       deploymentsData?.forEach((deployment: Deployment) => {
         if (!statusMap[deployment.repo_url]) {
           statusMap[deployment.repo_url] = deployment.status;
         }
+        if (deployment.status === 'completed' && !seenCompleted.has(deployment.repo_url)) {
+          seenCompleted.add(deployment.repo_url);
+          if (deployment.deployed_url) urlMap[deployment.repo_url] = deployment.deployed_url;
+        }
       });
 
       setDeployments(statusMap);
+      setLatestDeployedUrls(urlMap);
     } catch (error: any) {
       console.error('Error fetching deployment statuses:', error);
     }
   };
+
+  // While any deployment is still running, keep refreshing so the status
+  // badge and the Live App link update without a page reload.
+  const hasDeploymentInProgress = Object.values(deployments).some((status) =>
+    IN_PROGRESS_STATUSES.includes(status)
+  );
+  useEffect(() => {
+    if (!hasDeploymentInProgress) return;
+    const interval = window.setInterval(() => fetchDeploymentStatuses(projects), DEPLOYMENT_POLL_INTERVAL_MS);
+    return () => window.clearInterval(interval);
+  }, [hasDeploymentInProgress, projects]);
 
   const handleCreateProject = async (projectData: {
     name: string;
@@ -287,7 +314,11 @@ const Dashboard = () => {
             {projects.map((project) => (
               <ProjectCard
                 key={project.id}
-                project={project}
+                project={
+                  project.github_repo_url && latestDeployedUrls[project.github_repo_url]
+                    ? { ...project, deployed_url: latestDeployedUrls[project.github_repo_url] }
+                    : project
+                }
                 onEdit={handleEdit}
                 onDelete={handleDeleteProject}
                 onDeploy={handleDeployProject}

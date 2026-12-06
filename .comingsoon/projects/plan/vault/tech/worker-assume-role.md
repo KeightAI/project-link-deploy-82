@@ -16,3 +16,5 @@ requires: [aws-verify-job]
 - `deploy-project` и запуск стаба принимают `aws_connection_id`, проверяют владельца и статус `verified`, иначе возвращают 400.
 
 Готово, когда: деплой создаёт ресурсы в аккаунте пользователя, а без подключения деплой отклоняется.
+
+https://github.com/apple-blossom/sst-playground

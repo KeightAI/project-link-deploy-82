@@ -87,7 +87,14 @@ const buildSuggestedPrompt = (analysis: any): string => {
 // manual step this worker's automated pipeline never performs. Everything
 // else (AWS SDK packages etc.) has no such version-locked deploy risk, so
 // those stay unpinned.
-const pinnedVersionFor = (packageName: string): string => (packageName === 'sst' ? '^3.0.0' : '*');
+//
+// The floor is 3.18.1, not 3.0.0: earlier versions only grant
+// lambda:InvokeFunctionUrl on public function URLs, and AWS now also requires
+// lambda:InvokeFunction, so sites deployed to new AWS accounts return
+// "Forbidden" (SST #6400). With a lower floor, a repo's lockfile can keep an
+// old 3.x, because the worker's `npm install` honours any locked version
+// that satisfies the range.
+const pinnedVersionFor = (packageName: string): string => (packageName === 'sst' ? '^3.18.1' : '*');
 
 // Patches next.config.ts so Next's own build-time TypeScript/ESLint checks
 // are skipped for worker-triggered builds — see the call site in
