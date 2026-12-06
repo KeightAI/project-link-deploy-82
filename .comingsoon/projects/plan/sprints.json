@@ -1,0 +1,27 @@
+[
+  {
+    "id": "s1",
+    "name": "Спринт 1 — MVP: стаб в AWS пользователя",
+    "goal": "Подключить AWS пользователя, развернуть в нём стаб-проект из конфига человека и поднять качество генерации",
+    "start": "2026-12-06",
+    "end": "",
+    "nodes": [
+      "first-step",
+      "prompt-unify",
+      "prompt-catalog-fixes",
+      "validation-hardening",
+      "aws-role-template",
+      "aws-connections-schema",
+      "aws-verify-job",
+      "aws-connect-ui",
+      "worker-assume-role",
+      "stub-generation-mode",
+      "stub-workspace-job",
+      "deploy-outputs",
+      "stub-teardown",
+      "stub-ui",
+      "quality-rerun",
+      "mvp-e2e"
+    ]
+  }
+]
