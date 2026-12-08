@@ -483,9 +483,11 @@ const ChatInterface = ({
     }
   };
 
-  // Check if there's a latest message that's being generated
-  const isLastMessageGenerating =
-    isGenerating && conversation.messages[conversation.messages.length - 1]?.role === 'user';
+  // While generating, the newest system message is the step that is running
+  // ("Generating...", "Testing...", "Found an issue, fixing..."). Earlier
+  // steps are finished.
+  const lastMessage = conversation.messages[conversation.messages.length - 1];
+  const runningStepId = isGenerating && lastMessage?.role === 'system' ? lastMessage.id : null;
 
   return (
     <ResizablePanelGroup direction="horizontal" className="h-full">
@@ -559,13 +561,11 @@ const ChatInterface = ({
 
           {/* Messages */}
           <ScrollArea ref={scrollAreaRef} className="flex-1 p-4">
-            {conversation.messages.map((message, index) => (
+            {conversation.messages.map((message) => (
               <ChatMessage
                 key={message.id}
                 message={message}
-                isGenerating={
-                  isLastMessageGenerating && index === conversation.messages.length - 1
-                }
+                inProgress={message.id === runningStepId}
               />
             ))}
           </ScrollArea>

@@ -195,43 +195,10 @@ const DeploymentWizard = () => {
     }
   };
 
-  const handleFinish = async () => {
-    try {
-      if (!wizardData.conversation || !wizardData.selectedRepo) {
-        toast({
-          title: "Error",
-          description: "Missing conversation or repository data",
-          variant: "destructive",
-        });
-        return;
-      }
-
-      // TODO: Re-enable conversation history saving when ready
-      // Save conversation to database
-      // const { error } = await supabase.from('wizard_conversations').insert({
-      //   user_id: user?.id,
-      //   project_id: wizardData.selectedRepo.id,
-      //   messages: wizardData.conversation.messages,
-      //   latest_sst_config: wizardData.conversation.latestArtifacts?.sstConfig,
-      //   latest_iam_policy: wizardData.conversation.latestArtifacts?.iamPolicy,
-      //   latest_suggested_changes: wizardData.conversation.latestArtifacts?.suggestedChanges,
-      //   repo_analysis: wizardData.conversation.repoAnalysis,
-      // });
-
-      // if (error) throw error;
-
-      toast({
-        title: "Success",
-        description: "Your infrastructure configuration has been saved!",
-      });
-      navigate('/dashboard');
-    } catch (error: any) {
-      toast({
-        title: "Error",
-        description: "Failed to save configuration: " + error.message,
-        variant: "destructive",
-      });
-    }
+  // Only leaves the wizard. Pushing the config to the repo is the separate
+  // "Push to GitHub/GitLab" button in the code preview panel.
+  const handleFinish = () => {
+    navigate('/dashboard');
   };
 
   const canProceed = () => {
@@ -361,11 +328,10 @@ const DeploymentWizard = () => {
           {currentStep === 2 ? (
             <Button
               onClick={handleFinish}
-              disabled={!canProceed()}
               className="bg-gradient-to-r from-green-600 to-blue-600 hover:from-green-700 hover:to-blue-700 px-8 py-6 text-lg"
             >
               <CheckCircle className="h-5 w-5 mr-2" />
-              Save Configuration
+              Finish
             </Button>
           ) : (
             <Button
