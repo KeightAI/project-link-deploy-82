@@ -4,6 +4,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.9';
 import { requireVerifiedConnection } from '../_shared/awsConnection.ts';
+import { requireAllowedUser } from '../_shared/allowlist.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -19,6 +20,10 @@ serve(async (req) => {
       headers: corsHeaders
     });
   }
+
+  // Invite-only: signed-in user whose email is on public.allowed_emails.
+  const gate = await requireAllowedUser(req, corsHeaders);
+  if (!gate.ok) return gate.response;
   try {
     const { repoUrl, branch = 'main', stage = 'production', awsConnectionId } = await req.json();
     if (!repoUrl) {

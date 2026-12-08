@@ -2,6 +2,7 @@
 /// <reference lib="deno.unstable" />
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.9';
+import { requireAllowedUser } from '../_shared/allowlist.ts';
 
 // Connects a user's AWS account in two calls:
 //
@@ -53,6 +54,10 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+
+  // Invite-only: signed-in user whose email is on public.allowed_emails.
+  const gate = await requireAllowedUser(req, corsHeaders);
+  if (!gate.ok) return gate.response;
 
   try {
     const authorization = req.headers.get('Authorization');

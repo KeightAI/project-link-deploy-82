@@ -3,7 +3,7 @@ id: aws-connections-schema
 title: Таблица aws_connections и первая миграция
 cluster: tech
 gate: now
-status: missing
+status: done
 priority: 1
 requires: []
 ---

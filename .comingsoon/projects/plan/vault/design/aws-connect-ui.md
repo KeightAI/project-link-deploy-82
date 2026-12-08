@@ -3,7 +3,7 @@ id: aws-connect-ui
 title: Экран «Подключить AWS»
 cluster: design
 gate: now
-status: missing
+status: done
 priority: 1
 requires: [aws-verify-job]
 ---

@@ -12,8 +12,8 @@
   "aws-connections-schema",
   "stub-teardown",
   "worker-assume-role",
-  "goal",
   "aws-connect-ui",
+  "goal",
   "validation-hardening",
   "deploy-outputs"
 ]

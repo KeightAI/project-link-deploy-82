@@ -2,6 +2,7 @@ import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { getSystemPrompt } from './prompts.ts';
 import { buildKnowledgeContext, deriveTagsFromRepoAnalysis, deriveTagsFromUserMessage } from './knowledge.ts';
+import { requireAllowedUser } from '../_shared/allowlist.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -12,6 +13,10 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
+
+  // Invite-only: signed-in user whose email is on public.allowed_emails.
+  const gate = await requireAllowedUser(req, corsHeaders);
+  if (!gate.ok) return gate.response;
 
   try {
     console.log('Function invoked, parsing request body...');

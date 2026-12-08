@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { useAuth } from '@/hooks/useAuth';
+import { useAuth, NOT_INVITED_FLAG } from '@/hooks/useAuth';
 import { ArrowLeft, Github } from 'lucide-react';
 
 const Auth = () => {
@@ -19,6 +19,18 @@ const Auth = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { user } = useAuth();
+
+  // Why the user isn't signed in: an existing account that isn't invited, or
+  // a new sign-up the "Before User Created" hook rejected (Supabase puts that
+  // message in the redirect URL).
+  const [accessError] = useState<string | null>(() => {
+    if (sessionStorage.getItem(NOT_INVITED_FLAG)) {
+      sessionStorage.removeItem(NOT_INVITED_FLAG);
+      return 'Keight AI is invite-only for now. Ask the team to add your email.';
+    }
+    const params = new URLSearchParams(window.location.search + '&' + window.location.hash.replace(/^#/, ''));
+    return params.get('error_description');
+  });
 
   // Only redirect to dashboard if user is authenticated and we're not handling a session expiration
   useEffect(() => {
@@ -128,6 +140,11 @@ const Auth = () => {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {accessError && (
+            <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">
+              {accessError}
+            </div>
+          )}
           <Button
             onClick={signInWithGitHub}
             variant="outline"

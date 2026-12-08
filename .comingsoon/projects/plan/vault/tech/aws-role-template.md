@@ -3,7 +3,7 @@ id: aws-role-template
 title: CloudFormation-шаблон роли для подключения AWS
 cluster: tech
 gate: now
-status: missing
+status: done
 priority: 1
 requires: []
 ---

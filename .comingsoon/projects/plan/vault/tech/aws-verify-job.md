@@ -3,7 +3,7 @@ id: aws-verify-job
 title: Проверка подключения AWS (connect-aws + job verify_aws)
 cluster: tech
 gate: now
-status: missing
+status: partial
 priority: 1
 requires: [aws-role-template, aws-connections-schema]
 ---

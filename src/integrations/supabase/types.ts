@@ -14,6 +14,25 @@ export type Database = {
   }
   public: {
     Tables: {
+      allowed_emails: {
+        Row: {
+          created_at: string
+          email: string
+          note: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          email: string
+          note?: string | null
+        }
+        Update: {
+          created_at?: string
+          email?: string
+          note?: string | null
+        }
+        Relationships: []
+      }
       aws_connections: {
         Row: {
           account_id: string | null
@@ -344,6 +363,12 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      hook_before_user_created: { Args: { event: Json }; Returns: Json }
+      is_current_user_allowed: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
+      is_email_allowed: { Args: { check_email: string }; Returns: boolean }
       prune_deployments: { Args: Record<PropertyKey, never>; Returns: number }
     }
     Enums: {

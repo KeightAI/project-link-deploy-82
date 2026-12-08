@@ -1,4 +1,5 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
+import { requireAllowedUser } from '../_shared/allowlist.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -14,6 +15,10 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
+
+  // Invite-only: signed-in user whose email is on public.allowed_emails.
+  const gate = await requireAllowedUser(req, corsHeaders);
+  if (!gate.ok) return gate.response;
 
   try {
     const { repoUrl, githubToken, token, provider = 'github' } = await req.json();

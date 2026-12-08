@@ -15,6 +15,23 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+// Set when a signed-in account turned out not to be invited, so the Auth page
+// can explain why the user was signed out.
+export const NOT_INVITED_FLAG = 'keight_not_invited';
+
+// Invite-only: signs out accounts whose email isn't on the allowlist. The edge
+// functions enforce the same list; this only gives a clear answer up front.
+// Fails open on errors (e.g. before the migration runs), since the server is
+// the real gate.
+const signOutIfNotInvited = async () => {
+  const { data, error } = await supabase.rpc('is_current_user_allowed');
+  if (!error && data === false) {
+    sessionStorage.setItem(NOT_INVITED_FLAG, '1');
+    await supabase.auth.signOut();
+    window.location.href = '/auth';
+  }
+};
+
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -26,6 +43,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setSession(session);
       setUser(session?.user ?? null);
       setLoading(false);
+      if (session) signOutIfNotInvited();
     };
 
     getSession();
@@ -34,6 +52,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       console.log('Auth state change:', event, session);
       setSession(session);
       setUser(session?.user ?? null);
+
+      // Deferred: calling Supabase from inside this callback can deadlock the
+      // auth client.
+      if (event === 'SIGNED_IN' && session) {
+        setTimeout(signOutIfNotInvited, 0);
+      }
 
       // Handle session expiration or logout - only redirect from dashboard/protected pages
       if (event === 'SIGNED_OUT' || !session) {
