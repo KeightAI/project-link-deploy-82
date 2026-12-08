@@ -3,6 +3,7 @@
 /// <reference lib="deno.unstable" />
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.9';
+import { requireVerifiedConnection } from '../_shared/awsConnection.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -19,7 +20,7 @@ serve(async (req) => {
     });
   }
   try {
-    const { repoUrl, branch = 'main', stage = 'production' } = await req.json();
+    const { repoUrl, branch = 'main', stage = 'production', awsConnectionId } = await req.json();
     if (!repoUrl) {
       return new Response(JSON.stringify({
         error: 'Repository URL is required'
@@ -65,6 +66,17 @@ serve(async (req) => {
         Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     );
 
+    // The deploy goes into the user's own AWS account, so the connection must
+    // be theirs and verified. Without one, only the temporary
+    // ALLOW_PLATFORM_ACCOUNT_DEPLOYS fallback lets it through.
+    const connection = await requireVerifiedConnection(supabase, user.id, awsConnectionId);
+    if (!connection.ok) {
+      return new Response(JSON.stringify({ error: connection.error }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+
     console.log(`Inserting deployment record for user ${user.id}...`);
     
     // Insert deployment record with user_id
@@ -74,6 +86,7 @@ serve(async (req) => {
         branch,
         stage,
         user_id: user.id, // Associate the deployment with the user
+        aws_connection_id: connection.awsConnectionId,
         status: 'pending',
         created_at: new Date().toISOString()
       }

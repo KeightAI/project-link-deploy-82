@@ -6,7 +6,13 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/useAuth';
 import ProjectCard from '@/components/ProjectCard';
 import ProjectForm from '@/components/ProjectForm';
-import { Plus, LogOut, Zap } from 'lucide-react';
+import { Plus, LogOut, Zap, Cloud } from 'lucide-react';
+import { ToastAction } from '@/components/ui/toast';
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { AwsConnection, edgeFunctionErrorMessage, listAwsConnections } from '@/services/awsConnections';
 
 interface Project {
   id: string;
@@ -40,6 +46,9 @@ const Dashboard = () => {
   const [loading, setLoading] = useState(true);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [awsConnections, setAwsConnections] = useState<AwsConnection[]>([]);
+  // Project waiting for the user to pick which AWS account to deploy into.
+  const [deployChoice, setDeployChoice] = useState<{ project: Project; connectionId: string } | null>(null);
   const { user, loading: authLoading, signOut } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -49,6 +58,9 @@ const Dashboard = () => {
       navigate('/auth');
     } else if (user) {
       fetchProjects();
+      listAwsConnections().then(setAwsConnections).catch((error) => {
+        console.error('Error fetching AWS connections:', error);
+      });
     }
   }, [user, authLoading, navigate]);
 
@@ -225,7 +237,22 @@ const Dashboard = () => {
     setIsFormOpen(true);
   };
 
-  const handleDeployProject = async (project: Project) => {
+  const verifiedConnections = awsConnections.filter((c) => c.status === 'verified');
+  const connectionLabel = (c: AwsConnection) => `AWS account ${c.account_id} (${c.region})`;
+
+  // Deploy target: the user's only verified AWS account, or a choice between
+  // several. With none, the request goes without one: the server either
+  // uses the temporary platform-account fallback or answers 400 with a
+  // message, shown with a link to connect an account.
+  const handleDeployProject = (project: Project) => {
+    if (verifiedConnections.length > 1) {
+      setDeployChoice({ project, connectionId: verifiedConnections[0].id });
+      return;
+    }
+    startDeployment(project, verifiedConnections[0]?.id ?? null);
+  };
+
+  const startDeployment = async (project: Project, awsConnectionId: string | null) => {
     try {
       console.log('Starting deployment for project:', project.name);
       
@@ -233,20 +260,24 @@ const Dashboard = () => {
         body: {
           repoUrl: project.github_repo_url,
           branch: project.branch_name || 'main',
-          stage: 'production'
+          stage: 'production',
+          ...(awsConnectionId ? { awsConnectionId } : {}),
         }
       });
 
       if (error) {
         console.error('Supabase function error:', error);
-        throw error;
+        throw new Error(await edgeFunctionErrorMessage(error));
       }
 
       console.log('Deployment response:', data);
       
+      const target = verifiedConnections.find((c) => c.id === awsConnectionId);
       toast({
         title: "Success",
-        description: "Deployment started successfully! Your project is being processed.",
+        description: target
+          ? `Deployment started into ${connectionLabel(target)}.`
+          : "Deployment started successfully! Your project is being processed.",
       });
 
       // Refresh deployment statuses after starting deployment
@@ -258,6 +289,9 @@ const Dashboard = () => {
         title: "Error",
         description: error.message || "Deployment failed",
         variant: "destructive",
+        action: verifiedConnections.length === 0
+          ? <ToastAction altText="Connect AWS account" onClick={() => navigate('/aws-connections')}>Connect AWS</ToastAction>
+          : undefined,
       });
     }
   };
@@ -285,6 +319,10 @@ const Dashboard = () => {
               <Button onClick={() => setIsFormOpen(true)} className="bg-orange-600 hover:bg-orange-700">
                 <Plus className="h-4 w-4 mr-2" />
                 Add Project
+              </Button>
+              <Button variant="outline" onClick={() => navigate('/aws-connections')}>
+                <Cloud className="h-4 w-4 mr-2" />
+                AWS accounts
               </Button>
               <Button variant="outline" onClick={handleSignOut}>
                 <LogOut className="h-4 w-4 mr-2" />
@@ -328,6 +366,39 @@ const Dashboard = () => {
           </div>
         )}
       </main>
+
+      <Dialog open={!!deployChoice} onOpenChange={(open) => !open && setDeployChoice(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Deploy {deployChoice?.project.name}</DialogTitle>
+            <DialogDescription>Choose the AWS account to deploy into.</DialogDescription>
+          </DialogHeader>
+          <Select
+            value={deployChoice?.connectionId}
+            onValueChange={(connectionId) => deployChoice && setDeployChoice({ ...deployChoice, connectionId })}
+          >
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {verifiedConnections.map((c) => (
+                <SelectItem key={c.id} value={c.id}>{connectionLabel(c)}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeployChoice(null)}>Cancel</Button>
+            <Button
+              className="bg-orange-600 hover:bg-orange-700"
+              onClick={() => {
+                if (!deployChoice) return;
+                startDeployment(deployChoice.project, deployChoice.connectionId);
+                setDeployChoice(null);
+              }}
+            >
+              Deploy
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <ProjectForm
         isOpen={isFormOpen}

@@ -1,13 +1,13 @@
 
+// Must be the first import: it loads .env, then removes secrets from
+// process.env so no child process can inherit them.
+import { secrets } from './secrets';
 import { createClient } from '@supabase/supabase-js';
 import { DeploymentProcessor } from './deploymentProcessor';
 import * as http from 'http';
-import { config } from 'dotenv';
 
-config();
-
-const supabaseUrl = process.env.SUPABASE_URL!;
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+const supabaseUrl = secrets.supabaseUrl;
+const supabaseServiceKey = secrets.supabaseServiceRoleKey;
 
 if (!supabaseUrl || !supabaseServiceKey) {
   console.error('Missing required environment variables: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');

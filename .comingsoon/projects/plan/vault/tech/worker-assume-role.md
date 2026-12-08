@@ -3,7 +3,7 @@ id: worker-assume-role
 title: Воркер деплоит в AWS пользователя через AssumeRole
 cluster: tech
 gate: now
-status: missing
+status: doing
 priority: 1
 requires: [aws-verify-job]
 ---

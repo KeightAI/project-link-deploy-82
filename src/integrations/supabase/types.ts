@@ -1,4 +1,3 @@
-Initialising login role...
 export type Json =
   | string
   | number
@@ -11,38 +10,57 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "12.2.3 (519615d)"
-  }
-  graphql_public: {
-    Tables: {
-      [_ in never]: never
-    }
-    Views: {
-      [_ in never]: never
-    }
-    Functions: {
-      graphql: {
-        Args: {
-          extensions?: Json
-          operationName?: string
-          query?: string
-          variables?: Json
-        }
-        Returns: Json
-      }
-    }
-    Enums: {
-      [_ in never]: never
-    }
-    CompositeTypes: {
-      [_ in never]: never
-    }
+    PostgrestVersion: "12.2.3"
   }
   public: {
     Tables: {
+      aws_connections: {
+        Row: {
+          account_id: string | null
+          created_at: string
+          error: string | null
+          external_id: string
+          id: string
+          region: string
+          role_arn: string | null
+          status: string
+          updated_at: string
+          user_id: string
+          verified_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          account_id?: string | null
+          created_at?: string
+          error?: string | null
+          external_id: string
+          id?: string
+          region?: string
+          role_arn?: string | null
+          status?: string
+          updated_at?: string
+          user_id: string
+          verified_at?: string | null
+        }
+        Update: {
+          account_id?: string | null
+          created_at?: string
+          error?: string | null
+          external_id?: string
+          id?: string
+          region?: string
+          role_arn?: string | null
+          status?: string
+          updated_at?: string
+          user_id?: string
+          verified_at?: string | null
+        }
+        Relationships: []
+      }
       deployments: {
         Row: {
           attempt_number: number
+          aws_connection_id: string | null
           branch: string | null
           created_at: string | null
           deployed_url: string | null
@@ -50,15 +68,18 @@ export type Database = {
           id: string
           job_type: string
           logs: string | null
-          repo_url: string
+          outputs: Json | null
+          repo_url: string | null
           stage: string | null
           status: string | null
           updated_at: string | null
           user_id: string | null
           validation_error: string | null
         }
+        ComputedFields: never
         Insert: {
           attempt_number?: number
+          aws_connection_id?: string | null
           branch?: string | null
           created_at?: string | null
           deployed_url?: string | null
@@ -66,7 +87,8 @@ export type Database = {
           id?: string
           job_type?: string
           logs?: string | null
-          repo_url: string
+          outputs?: Json | null
+          repo_url?: string | null
           stage?: string | null
           status?: string | null
           updated_at?: string | null
@@ -75,6 +97,7 @@ export type Database = {
         }
         Update: {
           attempt_number?: number
+          aws_connection_id?: string | null
           branch?: string | null
           created_at?: string | null
           deployed_url?: string | null
@@ -82,14 +105,123 @@ export type Database = {
           id?: string
           job_type?: string
           logs?: string | null
-          repo_url?: string
+          outputs?: Json | null
+          repo_url?: string | null
           stage?: string | null
           status?: string | null
           updated_at?: string | null
           user_id?: string | null
           validation_error?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "deployments_aws_connection_id_fkey"
+            columns: ["aws_connection_id"]
+            isOneToOne: false
+            referencedRelation: "aws_connections"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      knowledge_articles: {
+        Row: {
+          body: string
+          confidence: number
+          created_at: string
+          framework_tags: string[]
+          id: string
+          merged_into: string | null
+          slug: string
+          status: string
+          title: string
+          topic_tags: string[]
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          body: string
+          confidence?: number
+          created_at?: string
+          framework_tags?: string[]
+          id?: string
+          merged_into?: string | null
+          slug: string
+          status?: string
+          title: string
+          topic_tags?: string[]
+          updated_at?: string
+        }
+        Update: {
+          body?: string
+          confidence?: number
+          created_at?: string
+          framework_tags?: string[]
+          id?: string
+          merged_into?: string | null
+          slug?: string
+          status?: string
+          title?: string
+          topic_tags?: string[]
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "knowledge_articles_merged_into_fkey"
+            columns: ["merged_into"]
+            isOneToOne: false
+            referencedRelation: "knowledge_articles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      knowledge_entries: {
+        Row: {
+          action: string
+          article_id: string | null
+          created_at: string
+          deployment_id: string | null
+          id: string
+          librarian_reasoning: string | null
+          raw_signal: string
+          source_type: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          article_id?: string | null
+          created_at?: string
+          deployment_id?: string | null
+          id?: string
+          librarian_reasoning?: string | null
+          raw_signal: string
+          source_type: string
+        }
+        Update: {
+          action?: string
+          article_id?: string | null
+          created_at?: string
+          deployment_id?: string | null
+          id?: string
+          librarian_reasoning?: string | null
+          raw_signal?: string
+          source_type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "knowledge_entries_article_id_fkey"
+            columns: ["article_id"]
+            isOneToOne: false
+            referencedRelation: "knowledge_articles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "knowledge_entries_deployment_id_fkey"
+            columns: ["deployment_id"]
+            isOneToOne: false
+            referencedRelation: "deployments"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       profiles: {
         Row: {
@@ -98,6 +230,7 @@ export type Database = {
           id: string
           username: string | null
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -127,6 +260,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           branch_name?: string | null
           created_at?: string
@@ -164,19 +298,20 @@ export type Database = {
           latest_iam_policy: string | null
           latest_sst_config: string | null
           latest_suggested_changes: string | null
-          messages: Json
+          messages: NonNullable<Json>
           project_id: string
           repo_analysis: Json | null
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
           latest_iam_policy?: string | null
           latest_sst_config?: string | null
           latest_suggested_changes?: string | null
-          messages?: Json
+          messages?: NonNullable<Json>
           project_id: string
           repo_analysis?: Json | null
           updated_at?: string
@@ -188,7 +323,7 @@ export type Database = {
           latest_iam_policy?: string | null
           latest_sst_config?: string | null
           latest_suggested_changes?: string | null
-          messages?: Json
+          messages?: NonNullable<Json>
           project_id?: string
           repo_analysis?: Json | null
           updated_at?: string
@@ -209,7 +344,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      prune_deployments: { Args: Record<PropertyKey, never>; Returns: number }
     }
     Enums: {
       [_ in never]: never
@@ -228,12 +363,12 @@ export type Tables<
   DefaultSchemaTableNameOrOptions extends
     | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
         DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -257,11 +392,11 @@ export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -282,11 +417,11 @@ export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -307,11 +442,11 @@ export type Enums<
   DefaultSchemaEnumNameOrOptions extends
     | keyof DefaultSchema["Enums"]
     | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends DefaultSchemaEnumNameOrOptions extends {
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaEnumNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -324,11 +459,11 @@ export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
     | keyof DefaultSchema["CompositeTypes"]
     | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never = never,
+    : never) = never,
 > = PublicCompositeTypeNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -338,12 +473,7 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
-  graphql_public: {
-    Enums: {},
-  },
   public: {
     Enums: {},
   },
 } as const
-A new version of Supabase CLI is available: v2.109.1 (currently installed v2.67.1)
-We recommend updating regularly for new features and bug fixes: https://supabase.com/docs/guides/cli/getting-started#updating-the-supabase-cli

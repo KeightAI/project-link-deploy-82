@@ -9,6 +9,7 @@ import Index from "./pages/Index";
 import Auth from "./pages/Auth";
 import Dashboard from "./pages/Dashboard";
 import DeploymentWizard from "./pages/DeploymentWizard";
+import AwsConnections from "./pages/AwsConnections";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -25,6 +26,7 @@ const App = () => (
             <Route path="/auth" element={<Auth />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/deployment-wizard" element={<DeploymentWizard />} />
+            <Route path="/aws-connections" element={<AwsConnections />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </BrowserRouter>

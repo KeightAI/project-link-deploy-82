@@ -1,5 +1,6 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { scrubIdentifiers, containsIdentifiers } from './knowledgeScrub';
+import { secrets } from './secrets';
 
 const ZAI_URL = 'https://api.z.ai/api/paas/v4/chat/completions';
 
@@ -75,7 +76,7 @@ export async function analyzeDeploymentForKnowledge(
   outcome: Outcome,
 ): Promise<void> {
   try {
-    const apiKey = process.env.ZAI_API_KEY;
+    const apiKey = secrets.zaiApiKey;
     if (!apiKey || !logs) return; // fail open — no key configured or nothing to learn from
 
     const sourceType = outcome === 'failed'

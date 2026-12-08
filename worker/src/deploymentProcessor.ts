@@ -4,6 +4,10 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import simpleGit from 'simple-git';
 import { analyzeDeploymentForKnowledge } from './knowledgeLibrarian';
+import { awsEnvForJob, AwsChildEnv, loadConnection, verifyConnection } from './awsCredentials';
+
+// What an SST step needs to fetch fresh AWS credentials for its job.
+type AwsJob = { id: string; user_id: string | null; aws_connection_id: string | null };
 
 interface Deployment {
   id: string;
@@ -19,6 +23,11 @@ interface Deployment {
   // Draft config to type-check for a 'validate' job. Not yet pushed to the
   // repo, so the worker writes it into the freshly-cloned workspace itself.
   generated_sst_config: string | null;
+  // The customer's AWS account to deploy into (aws_connections row). Null
+  // only while the ALLOW_PLATFORM_ACCOUNT_DEPLOYS fallback is on, or for
+  // 'validate' jobs, which never touch AWS. For a 'verify_aws' job, this is
+  // the connection being verified.
+  aws_connection_id: string | null;
 }
 
 export class DeploymentProcessor {
@@ -46,6 +55,12 @@ export class DeploymentProcessor {
 
   async processDeployment(deployment: Deployment): Promise<void> {
     const { id, repo_url, branch, stage, job_type, generated_sst_config } = deployment;
+    const awsJob: AwsJob = { id, user_id: deployment.user_id, aws_connection_id: deployment.aws_connection_id };
+
+    if (job_type === 'verify_aws') {
+      await this.processVerifyAws(deployment);
+      return;
+    }
 
     // Set up signal handlers with proper error handling
     await this.setupSignalHandlers(id);
@@ -64,6 +79,11 @@ export class DeploymentProcessor {
       // Update status to processing
       await this.updateDeploymentStatus(id, 'cloning');
 
+      // Step 0: Fail fast on a missing, unverified or broken AWS connection,
+      // before spending minutes on clone and install.
+      const { description: awsTarget } = await awsEnvForJob(this.supabase, awsJob);
+      await this.addLog(id, `☁️ Deploying into: ${awsTarget}`);
+
       // Step 1: Clone repository
       await this.cloneRepository(id, repo_url, branch || 'main');
 
@@ -78,11 +98,11 @@ export class DeploymentProcessor {
 
       // Step 4: Install SST platform
       await this.updateDeploymentStatus(id, 'preparing');
-      await this.installSSTPlat(id);
+      await this.installSSTPlat(id, awsJob);
 
       // Step 5: Run SST deployment
       await this.updateDeploymentStatus(id, 'deploying');
-      await this.runSSTDeploy(id, stage || 'production');
+      await this.runSSTDeploy(id, stage || 'production', awsJob);
 
       // Step 6: Extract deployed URL and complete
       await this.extractAndUpdateDeployedUrl(id);
@@ -185,7 +205,7 @@ export class DeploymentProcessor {
       // Needed so `.sst/platform/config.d.ts` exists — sst.config.ts's ambient
       // types don't resolve without it, even though no AWS calls happen here.
       await this.updateDeploymentStatus(deploymentId, 'preparing');
-      await this.installSSTPlat(deploymentId);
+      await this.installSSTPlat(deploymentId, null);
 
       await this.updateDeploymentStatus(deploymentId, 'validating');
       const { passed, output } = await this.runTypeCheck(deploymentId, projectDir);
@@ -806,16 +826,21 @@ export class DeploymentProcessor {
     });
   }
 
-  private async installSSTPlat(deploymentId: string): Promise<void> {
+  // awsJob is null for 'validate' jobs: `sst install` only downloads
+  // providers and needs no credentials, so those jobs get none.
+  private async installSSTPlat(deploymentId: string, awsJob: AwsJob | null): Promise<void> {
     const projectDir = path.join(this.workspaceDir, deploymentId);
     
     await this.addLog(deploymentId, '🔧 Installing SST platform...');
     
-    // Project ready for SST install
+    // `sst install` evaluates the user's sst.config.ts, so it gets the job's
+    // AWS credentials (fetched fresh), never the platform's.
+    const awsEnv = awsJob ? (await awsEnvForJob(this.supabase, awsJob)).env : {};
 
     return new Promise((resolve, reject) => {
       const installEnv = {
         ...process.env,
+        ...awsEnv,
         NODE_ENV: 'production',
         PATH: `${projectDir}/node_modules/.bin:${process.env.PATH}:/usr/src/app/node_modules/.bin:/home/worker/.bun/bin`,
         BUN_INSTALL: '/home/worker/.bun',
@@ -876,15 +901,20 @@ export class DeploymentProcessor {
     });
   }
 
-  private async runSSTDeploy(deploymentId: string, stage: string, isRetry: boolean = false): Promise<void> {
+  private async runSSTDeploy(deploymentId: string, stage: string, awsJob: AwsJob, isRetry: boolean = false): Promise<void> {
     const projectDir = path.join(this.workspaceDir, deploymentId);
 
     await this.addLog(deploymentId, isRetry ? '🔁 Retrying SST deployment after clearing stale lock...' : '🚀 Starting SST deployment...');
     await this.addLog(deploymentId, `🎯 Stage: ${stage}`);
     await this.addLog(deploymentId, `📂 Working directory: ${projectDir}`);
 
+    // Fresh credentials for this step. process.env holds no platform secrets
+    // (secrets.ts removed them), so these are the only AWS keys SST sees.
+    const { env: awsEnv } = await awsEnvForJob(this.supabase, awsJob);
+
     const deploymentEnv = {
       ...process.env,
+      ...awsEnv,
       NODE_ENV: 'production',
       PATH: `${projectDir}/node_modules/.bin:${process.env.PATH}:/usr/src/app/node_modules/.bin:/home/worker/.bun/bin`,
       SST_DEBUG: '1',
@@ -977,7 +1007,7 @@ export class DeploymentProcessor {
           await this.addLog(deploymentId, '🔓 Stale deployment lock detected from a previous run — clearing it and retrying once...');
           try {
             await this.runSSTUnlock(deploymentId, stage, projectDir, deploymentEnv);
-            await this.runSSTDeploy(deploymentId, stage, true);
+            await this.runSSTDeploy(deploymentId, stage, awsJob, true);
             resolve();
           } catch (retryError: any) {
             reject(retryError);
@@ -1022,7 +1052,7 @@ export class DeploymentProcessor {
     });
   }
 
-  private async runSSTUnlock(deploymentId: string, stage: string, projectDir: string, env: NodeJS.ProcessEnv): Promise<void> {
+  private async runSSTUnlock(deploymentId: string, stage: string, projectDir: string, env: NodeJS.ProcessEnv & AwsChildEnv): Promise<void> {
     await this.addLog(deploymentId, `🔓 Running: npx sst unlock --stage ${stage}`);
 
     return new Promise((resolve) => {
@@ -1277,6 +1307,48 @@ export class DeploymentProcessor {
       }
     } catch (error: any) {
       await this.addLog(deploymentId, `❌ Failed to extract deployed URL: ${error.message}`);
+    }
+  }
+
+  // verify_aws job: proves the connection works (AssumeRole with its
+  // ExternalId, then GetCallerIdentity) and records the result on the
+  // aws_connections row. No clone, no SST, no knowledge analysis.
+  private async processVerifyAws(deployment: Deployment): Promise<void> {
+    const { id } = deployment;
+    try {
+      await this.updateDeploymentStatus(id, 'preparing');
+      if (!deployment.aws_connection_id) {
+        throw new Error('verify_aws job has no aws_connection_id');
+      }
+      const connection = await loadConnection(this.supabase, deployment.aws_connection_id);
+      if (connection.user_id !== deployment.user_id) {
+        throw new Error('This AWS connection belongs to another user.');
+      }
+      await this.addLog(id, `🔐 Verifying AWS connection ${connection.id}: ${connection.role_arn} (region ${connection.region})`);
+
+      const result = await verifyConnection(connection, id);
+      const now = new Date().toISOString();
+      const update = result.ok
+        ? { status: 'verified', account_id: result.accountId, verified_at: now, error: null, updated_at: now }
+        : { status: 'failed', error: result.error, updated_at: now };
+      const { error: updateError } = await this.supabase
+        .from('aws_connections')
+        .update(update)
+        .eq('id', connection.id);
+      if (updateError) {
+        throw new Error(`Failed to save the verification result: ${updateError.message}`);
+      }
+
+      if (result.ok) {
+        await this.addLog(id, `✅ Connection verified: AWS account ${result.accountId}`);
+        await this.updateDeploymentStatus(id, 'completed');
+      } else {
+        await this.addLog(id, `❌ Connection failed: ${result.error}`);
+        await this.updateDeploymentStatus(id, 'failed');
+      }
+    } catch (error: any) {
+      await this.addLog(id, `❌ Verification error: ${error.message}`);
+      await this.updateDeploymentStatus(id, 'failed');
     }
   }
 

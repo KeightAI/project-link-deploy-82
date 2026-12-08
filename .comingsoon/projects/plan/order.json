@@ -1,0 +1,19 @@
+[
+  "aws-role-template",
+  "first-step",
+  "stub-workspace-job",
+  "prompt-unify",
+  "prompt-catalog-fixes",
+  "stub-ui",
+  "quality-rerun",
+  "aws-verify-job",
+  "stub-generation-mode",
+  "mvp-e2e",
+  "aws-connections-schema",
+  "stub-teardown",
+  "worker-assume-role",
+  "goal",
+  "aws-connect-ui",
+  "validation-hardening",
+  "deploy-outputs"
+]

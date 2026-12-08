@@ -1,4 +1,3 @@
-
 {
   "name": "keight-deployment-worker",
   "version": "1.0.0",
@@ -10,18 +9,23 @@
     "dev": "ts-node src/index.ts",
     "clean": "rm -rf dist"
   },
-  "keywords": ["deployment", "sst", "worker"],
+  "keywords": [
+    "deployment",
+    "sst",
+    "worker"
+  ],
   "author": "",
   "license": "MIT",
   "dependencies": {
+    "@aws-sdk/client-sts": "^3.1185.0",
     "@supabase/supabase-js": "^2.39.0",
-    "simple-git": "^3.22.0",
     "dotenv": "^16.3.1",
+    "simple-git": "^3.22.0",
     "sst": "^3.17.6"
   },
   "devDependencies": {
     "@types/node": "^20.8.0",
-    "typescript": "^5.2.2",
-    "ts-node": "^10.9.1"
+    "ts-node": "^10.9.1",
+    "typescript": "^5.2.2"
   }
 }

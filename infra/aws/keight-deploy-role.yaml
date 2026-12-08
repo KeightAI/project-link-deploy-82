@@ -1,0 +1,134 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Lets Keight AI deploy SST apps into this AWS account. Creates one IAM role
+  that only the Keight AI platform can assume, and only with this
+  connection's ExternalId. Delete this stack to revoke access.
+
+Parameters:
+  ExternalId:
+    Type: String
+    MinLength: 16
+    Description: Filled in by the Keight AI connect link. Do not change it.
+  PlatformPrincipalArn:
+    Type: String
+    Default: arn:aws:iam::891377138822:user/keightai
+    Description: The Keight AI identity allowed to assume the role.
+  RoleName:
+    Type: String
+    Default: KeightAIDeployRole
+    AllowedPattern: 'KeightAIDeploy[\w+=,.@-]*'
+    Description: Must start with KeightAIDeploy (the platform may only assume roles named like this).
+
+Resources:
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      Description: Keight AI deploys SST apps with this role.
+      # Covers the longest deploy (40 min) with margin. The worker requests
+      # 1-hour sessions and fetches fresh credentials before each step.
+      MaxSessionDuration: 7200
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref PlatformPrincipalArn
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      Policies:
+        - PolicyName: KeightAISstDeploy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # SST state and bootstrap (any region SST uses as its home).
+              - Sid: SstState
+                Effect: Allow
+                Action:
+                  - ssm:DeleteParameter
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                  - ssm:GetParametersByPath
+                  - ssm:PutParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/sst/*'
+              - Sid: SstAssets
+                Effect: Allow
+                Action:
+                  - ecr:CreateRepository
+                  - ecr:DescribeRepositories
+                  - ecr:GetAuthorizationToken
+                Resource: '*'
+              - Sid: Deployments
+                Effect: Allow
+                Action:
+                  - cloudformation:*
+                  - s3:*
+                  - lambda:*
+                  - apigateway:*
+                  - logs:*
+                  - sqs:*
+                  - sns:*
+                  - dynamodb:*
+                  - cloudfront:*
+                  - events:*
+                Resource: '*'
+              - Sid: AppSync
+                Effect: Allow
+                Action:
+                  - appsync:EventConnect
+                  - appsync:GraphQL
+                  - appsync:StartSchemaCreation
+                  - appsync:Get*
+                  - appsync:List*
+                  - appsync:Create*
+                  - appsync:Update*
+                  - appsync:Delete*
+                Resource: '*'
+              - Sid: CloudFrontKeyValueStore
+                Effect: Allow
+                Action:
+                  - cloudfront-keyvaluestore:DescribeKeyValueStore
+                  - cloudfront-keyvaluestore:PutKey
+                  - cloudfront-keyvaluestore:GetKey
+                  - cloudfront-keyvaluestore:DeleteKey
+                  - cloudfront-keyvaluestore:UpdateKeys
+                  - cloudfront-keyvaluestore:ListKeys
+                Resource: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:key-value-store/*'
+              # Roles for the Lambda functions SST creates.
+              - Sid: SstIamRoles
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:DeleteRole
+                  - iam:GetRole
+                  - iam:UpdateRole
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:ListRoleTags
+                  - iam:PutRolePolicy
+                  - iam:GetRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:AttachRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListInstanceProfilesForRole
+                Resource: '*'
+              - Sid: SstPassRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    iam:PassedToService:
+                      - lambda.amazonaws.com
+                      - apigateway.amazonaws.com
+                      - appsync.amazonaws.com
+
+Outputs:
+  RoleArn:
+    Description: Paste this into Keight AI to finish connecting.
+    Value: !GetAtt DeployRole.Arn
