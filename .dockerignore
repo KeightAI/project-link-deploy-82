@@ -1,0 +1,11 @@
+# Docker build context is the repo root, for worker/Dockerfile only.
+# Send just the two packages the worker image is built from.
+*
+!agent/
+!worker/
+agent/node_modules
+agent/dist
+agent/evals/results
+worker/node_modules
+worker/dist
+**/.env

@@ -8,17 +8,29 @@ RUN apt-get update && apt-get install -y git curl unzip && rm -rf /var/lib/apt/l
 RUN curl -fsSL https://bun.sh/install | bash
 ENV PATH="/root/.bun/bin:$PATH"
 
+# The build context is the repo root (see worker/README.md): the worker
+# depends on the agent package via "file:../agent", so both are copied and
+# keep the same relative layout under /usr/src.
+
+# Agent first: the worker's npm install links to it and its tsc reads its types.
+WORKDIR /usr/src/agent
+COPY agent/package*.json agent/tsconfig*.json ./
+RUN npm install
+COPY agent/src ./src
+# No runtime dependencies; drop the build tooling once dist/ exists.
+RUN npm run build && npm prune --omit=dev
+
 # Set working directory
 WORKDIR /usr/src/app
 
 # Copy package files and install dependencies (including devDeps for build)
-COPY package*.json ./
-COPY tsconfig*.json ./
+COPY worker/package*.json ./
+COPY worker/tsconfig*.json ./
 
 RUN npm install
 
 # Copy the rest of the app
-COPY . .
+COPY worker/ .
 
 # Compile TypeScript
 RUN npm run build

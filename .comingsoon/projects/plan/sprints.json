@@ -21,7 +21,9 @@
       "stub-teardown",
       "stub-ui",
       "quality-rerun",
-      "mvp-e2e"
+      "mvp-e2e",
+      "posle-podklyucheniya-aws-nuzhen-success-screen",
+      "refaktoring-agenta"
     ]
   }
 ]

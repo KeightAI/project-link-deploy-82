@@ -1,7 +1,7 @@
 
 # Keight Deployment Worker (Fly.io)
 
-A background worker service that processes SST deployments by monitoring the Supabase `deployments` table.
+A background worker service that processes SST deployments by monitoring the Supabase `deployments` table, and runs the infrastructure agent (`../agent`) for chat generations queued in `agent_runs`.
 
 ## Features
 
@@ -40,17 +40,18 @@ fly secrets set SUPABASE_SERVICE_ROLE_KEY="your-service-role-key"
 fly secrets set AWS_ACCESS_KEY_ID="your-aws-access-key"
 fly secrets set AWS_SECRET_ACCESS_KEY="your-aws-secret-key"
 fly secrets set AWS_REGION="us-east-1"
+fly secrets set LLM_API_KEY="your-llm-api-key"   # ZAI_API_KEY is still accepted
 ```
 
 ### 5. Build and Deploy
 
-```bash
-# Build the TypeScript code
-npm run build
+The image is built from the **repo root**: the worker depends on `../agent` (`"@keight/agent": "file:../agent"`), so the Docker build context must contain both. Run from the repo root:
 
-# Deploy to Fly.io
-fly deploy
+```bash
+fly deploy . --config worker/fly.toml --dockerfile worker/Dockerfile
 ```
+
+To check the image locally: `docker build -f worker/Dockerfile .` from the repo root.
 
 ## Environment Variables
 
@@ -61,14 +62,20 @@ fly deploy
 - `AWS_SECRET_ACCESS_KEY` - AWS secret key
 - `AWS_REGION` - AWS region (default: us-east-1)
 
+- `LLM_API_KEY` - Key for the agent's LLM (falls back to `ZAI_API_KEY`). Without it agent runs fail and knowledge analysis is off
+
 ### Optional
+- `LLM_BASE_URL` - OpenAI-compatible API base URL (default: Z.ai)
+- `LLM_MODEL` - Model name (default: `glm-5.1`)
+- `LAMINAR_PROJECT_API_KEY` - Reserved for the Laminar telemetry adapter (still a stub)
 - `GITHUB_TOKEN` - For accessing private repositories
 - `NODE_ENV` - Environment (production/development)
 
 ## Local Development
 
-1. **Install dependencies:**
+1. **Install dependencies** (build the agent first; the worker compiles against its `dist/`):
    ```bash
+   (cd ../agent && npm install && npm run build)
    npm install
    ```
 

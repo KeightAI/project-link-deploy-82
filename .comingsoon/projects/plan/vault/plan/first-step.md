@@ -3,7 +3,7 @@ id: first-step
 title: Eval-набор и базовый замер качества генерации
 cluster: tech
 gate: now
-status: missing
+status: doing
 priority: 1
 requires: [goal]
 ---

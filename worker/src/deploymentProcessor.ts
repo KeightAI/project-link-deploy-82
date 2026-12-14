@@ -3,13 +3,13 @@ import { spawn, ChildProcess } from 'child_process';
 import { promises as fs } from 'fs';
 import path from 'path';
 import simpleGit from 'simple-git';
-import { analyzeDeploymentForKnowledge } from './knowledgeLibrarian';
+import type { Agent } from '@keight/agent';
 import { awsEnvForJob, AwsChildEnv, loadConnection, verifyConnection } from './awsCredentials';
 
 // What an SST step needs to fetch fresh AWS credentials for its job.
 type AwsJob = { id: string; user_id: string | null; aws_connection_id: string | null };
 
-interface Deployment {
+export interface Deployment {
   id: string;
   repo_url: string;
   branch: string | null;
@@ -32,6 +32,8 @@ interface Deployment {
 
 export class DeploymentProcessor {
   private supabase: SupabaseClient;
+  // Null when no LLM key is configured; knowledge analysis is then skipped.
+  private agent: Agent | null;
   private workspaceDir = '/tmp/deployments';
   private signalHandlers: Map<string, () => void> = new Map();
   // The currently running `sst deploy` child process, if any. Tracked so that
@@ -40,8 +42,9 @@ export class DeploymentProcessor {
   // of yanking the process out from under it and leaving a stale lock behind.
   private activeSSTProcess: ChildProcess | null = null;
 
-  constructor(supabase: SupabaseClient) {
+  constructor(supabase: SupabaseClient, agent: Agent | null) {
     this.supabase = supabase;
+    this.agent = agent;
     this.ensureWorkspaceDir();
   }
 
@@ -163,13 +166,13 @@ export class DeploymentProcessor {
         .eq('id', deploymentId)
         .single();
 
-      analyzeDeploymentForKnowledge(
-        this.supabase,
-        { id: deploymentId, job_type: jobType },
+      this.agent?.analyzeDeployment({
+        id: deploymentId,
+        jobType,
         configText,
-        data?.logs ?? null,
+        logs: data?.logs ?? null,
         outcome,
-      ).catch((error) => {
+      }).catch((error) => {
         console.error('[knowledge-librarian] fire-and-forget call failed:', error);
       });
     } catch (error) {
