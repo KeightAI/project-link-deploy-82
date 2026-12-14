@@ -20,7 +20,9 @@ const SECRET_ENV_VARS = [
   'AWS_SESSION_TOKEN',
   'AWS_PROFILE',
   'SUPABASE_SERVICE_ROLE_KEY',
+  'LLM_API_KEY',
   'ZAI_API_KEY',
+  'LAMINAR_PROJECT_API_KEY',
   'GITHUB_TOKEN',
 ] as const;
 
@@ -33,7 +35,16 @@ for (const name of SECRET_ENV_VARS) {
 export const secrets = {
   supabaseUrl: process.env.SUPABASE_URL ?? '',
   supabaseServiceRoleKey: captured.SUPABASE_SERVICE_ROLE_KEY ?? '',
-  zaiApiKey: captured.ZAI_API_KEY ?? '',
+  // The agent's LLM: any OpenAI-compatible API. Defaults to Z.ai; ZAI_API_KEY
+  // is still accepted so existing Fly secrets keep working.
+  llm: {
+    apiKey: captured.LLM_API_KEY || captured.ZAI_API_KEY || '',
+    baseUrl: process.env.LLM_BASE_URL || undefined,
+    model: process.env.LLM_MODEL || undefined,
+  },
+  // Captured so it never reaches child processes; the Laminar telemetry
+  // adapter that will use it is still a stub (agent/src/telemetry/laminar.ts).
+  laminarProjectApiKey: captured.LAMINAR_PROJECT_API_KEY ?? '',
   // The platform IAM user. Once every deploy goes through a customer
   // connection, this user only needs sts:AssumeRole.
   platformAws: captured.AWS_ACCESS_KEY_ID && captured.AWS_SECRET_ACCESS_KEY

@@ -1,6 +1,5 @@
 [
   "aws-role-template",
-  "first-step",
   "stub-workspace-job",
   "prompt-unify",
   "prompt-catalog-fixes",
@@ -11,9 +10,12 @@
   "mvp-e2e",
   "aws-connections-schema",
   "stub-teardown",
+  "refaktoring-agenta",
+  "first-step",
   "worker-assume-role",
   "aws-connect-ui",
   "goal",
   "validation-hardening",
-  "deploy-outputs"
+  "deploy-outputs",
+  "posle-podklyucheniya-aws-nuzhen-success-screen"
 ]

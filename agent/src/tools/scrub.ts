@@ -1,4 +1,5 @@
-// Deterministic identifier redaction for the knowledge library. Used twice:
+// Deterministic identifier redaction for the knowledge library. Keep both
+// guards (scrubIdentifiers and containsIdentifiers). Used twice:
 // once on raw deployment logs before the librarian LLM ever sees them, and
 // once again on the librarian's synthesized article body before it's
 // persisted — since knowledge_articles is shared across every customer,
@@ -6,10 +7,12 @@
 // Prompting the model to "write generically" is not sufficient on its own.
 
 const PATTERNS: { name: string; regex: RegExp; replacement: string }[] = [
+  // ARNs. Must run before the account-ID pattern: redacting the account
+  // inside an ARN first breaks the ARN match and leaves its resource part
+  // (role, bucket and function names) in the text.
+  { name: 'arn', regex: /arn:aws:[a-zA-Z0-9\-_:./*]+/g, replacement: '[REDACTED_ARN]' },
   // AWS account IDs (12 consecutive digits)
   { name: 'aws_account_id', regex: /\b\d{12}\b/g, replacement: '[REDACTED_ACCOUNT_ID]' },
-  // ARNs
-  { name: 'arn', regex: /arn:aws:[a-zA-Z0-9\-_:./*]+/g, replacement: '[REDACTED_ARN]' },
   // GitHub/GitLab org/repo URLs
   { name: 'repo_url', regex: /https?:\/\/(www\.)?(github|gitlab)\.com\/[a-zA-Z0-9\-_./]+/g, replacement: '[REDACTED_REPO_URL]' },
   // Emails
